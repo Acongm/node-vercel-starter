@@ -83,7 +83,7 @@ export class AdminSessionService {
         { secret: this.config.auth.jwtSecret },
       );
 
-      if (payload.role !== 'admin') {
+      if (payload.role !== 'admin' || payload.sub !== this.config.auth.adminUsername) {
         throw new UnauthorizedException('Invalid session.');
       }
 

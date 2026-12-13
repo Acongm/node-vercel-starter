@@ -182,6 +182,9 @@ function parseRequestLogSink(
 
 export function loadAppConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const dataMode = enumValue(env.DATA_MODE, dataModes, 'memory');
+  const secret = env.AUTH_JWT_SECRET?.trim();
+  // Never accept tokens signed with the former public example value.
+  const jwtSecret = secret && secret !== 'change-me' ? secret : '';
 
   return {
     appName: env.APP_NAME || 'node-vercel-starter',
@@ -203,9 +206,9 @@ export function loadAppConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     siteConfigPath: env.SITE_CONFIG_PATH || 'site.config.yaml',
     auth: {
       mode: enumValue(env.AUTH_MODE, authModes, 'none'),
-      jwtSecret: env.AUTH_JWT_SECRET?.trim() || '',
-      adminUsername: env.AUTH_ADMIN_USERNAME,
-      adminPassword: env.AUTH_ADMIN_PASSWORD,
+      jwtSecret,
+      adminUsername: env.AUTH_ADMIN_USERNAME?.trim() || undefined,
+      adminPassword: env.AUTH_ADMIN_PASSWORD?.trim() ? env.AUTH_ADMIN_PASSWORD : undefined,
       adminEmails: parseAdminEmails(env.AUTH_ADMIN_EMAILS),
       sessionTtl: env.AUTH_SESSION_TTL || '7d',
       oauth: {
