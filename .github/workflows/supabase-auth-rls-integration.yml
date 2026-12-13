@@ -31,8 +31,8 @@ jobs:
         with:
           version: 2.112.0
 
-      - name: Start isolated local Supabase stack and apply migrations
-        run: supabase start
+      - name: Apply migrations to an empty stack and upgrade existing settings
+        run: bash scripts/verify-local-upgrade.sh
 
       - name: Export ephemeral local Supabase credentials
         shell: bash

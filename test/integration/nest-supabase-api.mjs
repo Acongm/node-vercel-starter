@@ -464,6 +464,38 @@ result = await request(`/api/chats/${chatB.id}`, { token: userBToken });
 expectStatus(result, 200, 'B chat remains after A delete');
 assert.equal(result.body.chat.id, chatB.id);
 
+// Local Auth auto-confirms email. Exercise an actual same-UID upgrade and
+// a fresh login without depending on a third-party OAuth account in CI.
+const upgradeEmail = 'linked-' + suffix + '@example.test';
+const beforeUpgrade = result.body.messages.map(message => message.id);
+result = await request('/api/user/settings', {
+  method: 'PATCH', token: userBToken, body: { skills: [skill] },
+});
+expectStatus(result, 200, 'guest saves skills before upgrade');
+const linked = await anonymousClient.auth.updateUser({ email: upgradeEmail });
+failWith(linked.error, 'link guest email');
+assert.equal(linked.data.user.id, userBId);
+const setPassword = await anonymousClient.auth.updateUser({ password });
+failWith(setPassword.error, 'set guest password after confirmation');
+failWith((await anonymousClient.auth.signOut()).error, 'sign out upgraded guest');
+const login = await anonymousClient.auth.signInWithPassword({ email: upgradeEmail, password });
+failWith(login.error, 'sign in upgraded guest');
+assert.equal(login.data.user.id, userBId);
+assert.equal(login.data.user.is_anonymous, false);
+const upgraded = { token: login.data.session.access_token, baseUrl: peerUrl };
+result = await request('/api/user/me', upgraded);
+expectStatus(result, 200, 'upgraded account on peer');
+assert.equal(result.body.id, userBId);
+assert.equal(result.body.tier, 'user');
+assert.deepEqual(result.body.settings.chat.skills, [skill]);
+assert.equal(result.body.profile.display_name, 'Nest Anonymous B');
+result = await request('/api/chats/' + chatB.id, upgraded);
+expectStatus(result, 200, 'upgraded account restores guest thread');
+assert.deepEqual(result.body.messages.map(message => message.id), beforeUpgrade);
+result = await request('/api/chats/' + chatB.id, { token: userAToken });
+expectStatus(result, 404, 'other account cannot read upgraded thread');
+console.log('Verified a single identity, profile, skills and message IDs across re-login.');
+
 console.log(
   'Nest Guard + Supabase getClaims + request-scoped Supabase client + RLS integration passed.',
 );
