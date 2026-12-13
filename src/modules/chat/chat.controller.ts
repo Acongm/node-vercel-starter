@@ -14,7 +14,6 @@ import {
 } from '@nestjs/common';
 import { Response } from 'express';
 import { appLogger } from '../../common/app-logger';
-import { RequestWithId } from '../../common/request-id.middleware';
 import {
   SupabaseAuthGuard,
   SupabaseAuthenticatedRequest,
@@ -95,18 +94,17 @@ export class ChatController {
   ) {
     const stream = openEventStream(response);
 
-    const requestId = (request as RequestWithId).requestId;
-    const userId = request.auth?.userId;
-    const startedAt = Date.now();
-    appLogger.info({
-      event: 'chat.send.start',
-      requestId,
+    const startedAt = request.requestStartedAt ?? Date.now();
+    const trace = {
+      requestId: request.requestId,
       chatId: id,
-      userId,
-      clientMessageId: dto.clientMessageId,
       runId: dto.runId,
-    });
-
+      model: dto.model,
+      hasParent: Boolean(dto.parentMessageId),
+    };
+    appLogger.info({ event: 'chat.send.start', ...trace, durationMs: Date.now() - startedAt });
+    let failureCode: string | undefined;
+    let done = false;
     try {
       for await (const event of this.chatService.streamMessage(
         id,
@@ -116,50 +114,21 @@ export class ChatController {
         stream.signal,
       )) {
         await stream.send(event);
-      }
-
-      if (stream.signal.aborted) {
-        appLogger.info({
-          event: 'chat.stream.cancel',
-          requestId,
-          chatId: id,
-          userId,
-          runId: dto.runId,
-          durationMs: Date.now() - startedAt,
-        });
-      } else {
-        appLogger.info({
-          event: 'chat.stream.done',
-          requestId,
-          chatId: id,
-          userId,
-          runId: dto.runId,
-          durationMs: Date.now() - startedAt,
-        });
+        if (event.type === 'done') done = true;
       }
     } catch (error) {
-      if (stream.signal.aborted) {
-        appLogger.info({
-          event: 'chat.stream.cancel',
-          requestId,
-          chatId: id,
-          userId,
-          runId: dto.runId,
-          durationMs: Date.now() - startedAt,
-        });
-      } else {
-        appLogger.error({
-          event: 'chat.stream.error',
-          requestId,
-          chatId: id,
-          userId,
-          runId: dto.runId,
-          durationMs: Date.now() - startedAt,
-          message: error instanceof Error ? error.message : 'Chat stream failed',
-        });
-        await stream.send(toChatErrorFrame(error));
+      if (!stream.signal.aborted) {
+        const frame = toChatErrorFrame(error);
+        failureCode = frame.code;
+        await stream.send(frame);
       }
     } finally {
+      const timing = { ...trace, durationMs: Date.now() - startedAt };
+      if (failureCode) {
+        appLogger.error({ event: 'chat.stream.error', ...timing, code: failureCode });
+      } else {
+        appLogger.info({ event: done ? 'chat.stream.done' : 'chat.stream.cancel', ...timing });
+      }
       stream.end();
     }
   }

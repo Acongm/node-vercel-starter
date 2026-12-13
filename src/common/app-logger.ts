@@ -26,6 +26,14 @@ export const LOG_REDACT_PATHS = [
   '*.refresh_token',
   '*.password',
   '*.cookie',
+  'prompt',
+  'messages',
+  'content',
+  'thinking',
+  '*.prompt',
+  '*.messages',
+  '*.content',
+  '*.thinking',
 ] as const;
 
 function writeToConsole(line: string): void {

@@ -1,3 +1,4 @@
+import { waitUntil } from '@vercel/functions';
 import {
   BadRequestException,
   ConflictException,
@@ -100,7 +101,7 @@ export class ChatService {
     signal?: AbortSignal,
   ) {
     const userId = this.requireUserId(principal);
-    const startedAt = Date.now();
+    const { requestId, requestStartedAt: startedAt = Date.now() } = request as RequestWithId;
 
     const [chat, priorMessages, settings] = await Promise.all([
       this.repository.get(request, id),
@@ -129,7 +130,7 @@ export class ChatService {
     });
 
     this.assertRunMatchesRequest(run, id, userId, userMessage.id);
-    if (!userMessageReused) void this.safeTouch(request, id);
+    if (!userMessageReused) waitUntil(this.safeTouch(request, id));
 
     let assistantText = '';
     let reasoning = '';
@@ -140,19 +141,9 @@ export class ChatService {
     let completionTokens: number | undefined;
     let totalTokens: number | undefined;
     let streamDone = false;
-    let firstTokenLogged = false;
-    const requestId = (request as RequestWithId).requestId;
-    const noteFirstToken = () => {
-      if (firstTokenLogged) return;
-      firstTokenLogged = true;
-      appLogger.info({
-        event: 'chat.first_token',
-        requestId,
-        chatId: id,
-        userId,
-        runId: run.id,
-        durationMs: Date.now() - startedAt,
-      });
+    const trace = { requestId, chatId: id, runId: run.id };
+    const mark = (event: string) => {
+      appLogger.info({ event, ...trace, model: model || dto.model, durationMs: Date.now() - startedAt });
     };
 
     // A consumer may return at any yield, including user-persisted.
@@ -189,7 +180,9 @@ export class ChatService {
       signal?.throwIfAborted();
       await this.aiV1Service.enforceRateLimit(request, principal);
       signal?.throwIfAborted();
+      mark('chat.model.start');
       for await (const event of this.aiV1Service.stream(chatDto, {
+        requestId,
         signal,
         principal,
         settings,
@@ -200,11 +193,11 @@ export class ChatService {
         } else if (event.type === 'sources') {
           sources = event.sources;
         } else if (event.type === 'thinking') {
+          if (!reasoning && event.content) mark('chat.first_reasoning');
           reasoning += event.content;
-          if (event.content) noteFirstToken();
         } else if (event.type === 'delta') {
+          if (!assistantText && event.content) mark('chat.first_text');
           assistantText += event.content;
-          if (event.content) noteFirstToken();
         } else if (event.type === 'usage') {
           promptTokens = event.promptTokens;
           completionTokens = event.completionTokens;
@@ -269,20 +262,18 @@ export class ChatService {
       });
 
       completed = true;
-      await this.safeTouch(request, id);
-      await this.safeMaybeSetTitle(request, chat.id, chat.title, dto.content);
-      await this.safeTelemetry(request, {
-        chatDto,
-        assistantText,
-        reasoning,
-        provider,
-        model,
-        sources,
-        userId,
-        promptTokens,
-        completionTokens,
-        totalTokens,
-      });
+      mark('chat.persisted');
+      // The durable run is complete. Log storage must not delay the final frame.
+      waitUntil(this.chatLogWriter.logFromRequest(request, {
+        endpoint: '/api/chats/:id/messages/stream',
+        dto: chatDto,
+        assistantMessage: assistantText,
+        thinking: reasoning || undefined,
+        provider, model, sources, userId, promptTokens, completionTokens, totalTokens,
+      }));
+      // Updating the title already triggers chats_set_updated_at.
+      if (chat.title?.trim()) await this.safeTouch(request, id);
+      else await this.safeMaybeSetTitle(request, chat.id, dto.content);
 
       yield {
         type: 'persisted' as const,
@@ -565,64 +556,21 @@ export class ChatService {
     try {
       await this.repository.touch(request, chatId);
     } catch {
-      appLogger.warn({ event: 'chat.touch.failed', chatId });
+      appLogger.warn({ event: 'chat.touch.failed', requestId: (request as RequestWithId).requestId, chatId });
     }
   }
 
   private async safeMaybeSetTitle(
     request: Request,
     chatId: string,
-    currentTitle: string | null,
     content: string,
   ) {
-    if (currentTitle?.trim()) return;
     const title = content.replace(/\s+/g, ' ').trim().slice(0, 80);
     if (!title) return;
     try {
       await this.repository.update(request, chatId, { title });
     } catch {
-      appLogger.warn({ event: 'chat.title.failed', chatId });
-    }
-  }
-
-  private async safeTelemetry(
-    request: Request,
-    input: {
-      chatDto: ChatV1Dto;
-      assistantText: string;
-      reasoning: string;
-      provider: string;
-      model: string;
-      sources: { title: string; url: string }[];
-      userId: string;
-      promptTokens?: number;
-      completionTokens?: number;
-      totalTokens?: number;
-    },
-  ) {
-    try {
-      await this.chatLogWriter.logFromRequest(request, {
-        endpoint: '/api/chats/:id/messages/stream',
-        dto: input.chatDto,
-        assistantMessage: input.assistantText,
-        thinking: input.reasoning || undefined,
-        provider: input.provider,
-        model: input.model,
-        sources: input.sources,
-        userId: input.userId,
-        promptTokens: input.promptTokens,
-        completionTokens: input.completionTokens,
-        totalTokens: input.totalTokens,
-      });
-    } catch (error) {
-      appLogger.error({
-        event: 'chat.persist.error',
-        requestId: (request as RequestWithId).requestId,
-        chatId: input.chatDto.conversationId,
-        userId: input.userId,
-        message: error instanceof Error ? error.message : 'Chat log persist failed',
-      });
-      // Observability is auxiliary and always best-effort.
+      appLogger.warn({ event: 'chat.title.failed', requestId: (request as RequestWithId).requestId, chatId });
     }
   }
 
@@ -651,7 +599,7 @@ export class ChatService {
         skills: skills.length ? skills : undefined,
       };
     } catch {
-      appLogger.warn({ event: 'chat.settings.unavailable' });
+      appLogger.warn({ event: 'chat.settings.unavailable', requestId: (request as RequestWithId).requestId });
       return undefined;
     }
   }

@@ -4,12 +4,13 @@ import {
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
-import { Request } from 'express';
+import { appLogger } from '../../common/app-logger';
+import type { RequestWithId } from '../../common/request-id.middleware';
 import { extractAccessToken, isJwtExpired } from './bearer-token';
 import { AuthPrincipal } from './roles';
 import { SupabaseAuthService } from './supabase-auth.service';
 
-export type SupabaseAuthenticatedRequest = Request & {
+export type SupabaseAuthenticatedRequest = RequestWithId & {
   auth?: AuthPrincipal;
 };
 
@@ -30,7 +31,14 @@ export class SupabaseAuthGuard implements CanActivate {
       });
     }
 
+    const startedAt = Date.now();
     const principal = await this.supabaseAuth.verifyAccessToken(token);
+    appLogger.info({
+      event: 'auth.verify',
+      requestId: request.requestId,
+      verified: Boolean(principal?.userId),
+      durationMs: Date.now() - startedAt,
+    });
     if (!principal?.userId) {
       const expired = isJwtExpired(token);
       throw new UnauthorizedException({

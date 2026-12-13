@@ -48,7 +48,7 @@ export function httpRequestLogMiddleware(
     return;
   }
 
-  const startedAt = Date.now();
+  const startedAt = req.requestStartedAt ?? Date.now();
   res.on('finish', () => {
     const durationMs = Date.now() - startedAt;
     const level = res.statusCode >= 500 ? 'error' : res.statusCode >= 400 ? 'warn' : 'info';
@@ -57,7 +57,7 @@ export function httpRequestLogMiddleware(
       event: 'http.request',
       requestId: req.requestId,
       method: req.method,
-      path: req.originalUrl || req.url,
+      path: req.path,
       statusCode: res.statusCode,
       durationMs,
     });

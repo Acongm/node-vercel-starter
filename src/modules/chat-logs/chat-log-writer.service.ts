@@ -1,5 +1,6 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { Request } from 'express';
+import { Injectable } from '@nestjs/common';
+import type { RequestWithId } from '../../common/request-id.middleware';
+import { appLogger } from '../../common/app-logger';
 import { ChatSource } from '../../adapters/ai/ai-client.interface';
 import {
   ChatRequestMeta,
@@ -34,16 +35,14 @@ const THINKING_LOG_CHAR_BUDGET = 2000;
 
 @Injectable()
 export class ChatLogWriterService {
-  private readonly logger = new Logger(ChatLogWriterService.name);
-
   constructor(private readonly chatLogsService: ChatLogsService) {}
 
-  logFromRequest(req: Request, payload: ChatLogPayload): Promise<void> {
-    return this.writeLog(extractChatRequestMeta(req), payload).catch((error) => {
-      const message =
-        error instanceof Error ? error.message : 'Unknown chat log write error.';
-      this.logger.error(`Failed to write chat log: ${message}`);
-    });
+  async logFromRequest(req: RequestWithId, payload: ChatLogPayload): Promise<void> {
+    try {
+      await this.writeLog(extractChatRequestMeta(req), payload);
+    } catch {
+      appLogger.error({ event: 'chat.log.failed', requestId: req.requestId });
+    }
   }
 
   private async writeLog(

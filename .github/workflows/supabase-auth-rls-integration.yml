@@ -67,13 +67,15 @@ jobs:
         run: |
           trap 'kill $(jobs -pr) 2>/dev/null || true' EXIT
           for port in 3100 3101; do
-            PORT="$port" node dist/src/main.js &
+            PORT="$port" node dist/src/main.js > "$RUNNER_TEMP/nest-$port.log" 2>&1 &
           done
           for port in 3100 3101; do
             status=$(curl -s -o /dev/null -w '%{http_code}' --retry 15 --retry-delay 1 --retry-connrefused "http://127.0.0.1:$port/api/user/me")
             test "$status" = 401
           done
           node test/integration/nest-supabase-api.mjs
+          cat "$RUNNER_TEMP"/nest-*.log > "$RUNNER_TEMP/requests.log"
+          node test/integration/check-chat-events.mjs "$RUNNER_TEMP/requests.log"
 
       - name: Restore the disposable stack to an empty database and compare
         run: bash scripts/verify-local-restore.sh

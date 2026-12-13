@@ -65,8 +65,8 @@ export class HttpExceptionFilter implements ExceptionFilter {
         : 'Unexpected error';
 
     if (status >= 400) {
-      const errorText = Array.isArray(message) ? message.join('; ') : message;
-      response.locals.errorMessage = String(errorText);
+      // Operational logs store classifications, never exception or validation text.
+      response.locals.errorMessage = typeof details?.code === 'string' ? details.code : 'HTTP_' + status;
     }
 
     const { message: _message, ...extra } = details || {};
