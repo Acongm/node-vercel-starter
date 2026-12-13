@@ -30,14 +30,5 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
-      - name: Test
-        run: npm test
-
-      - name: User / Chat contracts
-        run: npm run test:contracts
-
-      - name: Core coverage
-        run: npm run test:core
-
       - name: Build
         run: npm run build

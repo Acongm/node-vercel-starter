@@ -27,12 +27,7 @@ import {
   CreateChatMessageDto,
   UpdateChatDto,
 } from './dto/chat.dto';
-
-function writeEvent(response: Response, event: Record<string, unknown>) {
-  const type = typeof event.type === 'string' ? event.type : 'message';
-  response.write(`event: ${type}\n`);
-  response.write(`data: ${JSON.stringify(event)}\n\n`);
-}
+import { openEventStream } from '../../common/sse-response';
 
 @Controller('api/chats')
 @UseGuards(SupabaseAuthGuard)
@@ -98,18 +93,7 @@ export class ChatController {
     @Body() dto: CreateChatMessageDto,
     @Res() response: Response,
   ) {
-    const abortController = new AbortController();
-    const onClose = () => abortController.abort();
-    request.on('close', onClose);
-
-    response.status(201);
-    response.set({
-      'content-type': 'text/event-stream; charset=utf-8',
-      'cache-control': 'no-cache, no-transform',
-      connection: 'keep-alive',
-      'x-accel-buffering': 'no',
-    });
-    response.flushHeaders();
+    const stream = openEventStream(response);
 
     const requestId = (request as RequestWithId).requestId;
     const userId = request.auth?.userId;
@@ -129,12 +113,12 @@ export class ChatController {
         dto,
         request,
         request.auth!,
-        abortController.signal,
+        stream.signal,
       )) {
-        writeEvent(response, event);
+        await stream.send(event);
       }
 
-      if (abortController.signal.aborted) {
+      if (stream.signal.aborted) {
         appLogger.info({
           event: 'chat.stream.cancel',
           requestId,
@@ -154,7 +138,7 @@ export class ChatController {
         });
       }
     } catch (error) {
-      if (abortController.signal.aborted) {
+      if (stream.signal.aborted) {
         appLogger.info({
           event: 'chat.stream.cancel',
           requestId,
@@ -173,11 +157,10 @@ export class ChatController {
           durationMs: Date.now() - startedAt,
           message: error instanceof Error ? error.message : 'Chat stream failed',
         });
-        writeEvent(response, toChatErrorFrame(error));
+        await stream.send(toChatErrorFrame(error));
       }
     } finally {
-      request.off('close', onClose);
-      response.end();
+      stream.end();
     }
   }
 }

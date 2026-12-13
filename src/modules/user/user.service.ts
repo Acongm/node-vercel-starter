@@ -20,7 +20,6 @@ import {
   resolveUserSettings,
 } from './user-info';
 import {
-  USER_SETTINGS_SCHEMA_VERSION,
   assertSettingsPatch,
   mergeSettingsOverrides,
   overridesFromSettingsRow,
@@ -55,8 +54,6 @@ export type UserMeResponse = {
 
 @Injectable()
 export class UserService {
-  private readonly settingsCache = new Map<string, UserSettingsDocument>();
-
   constructor(
     private readonly supabaseClients: SupabaseRequestClientService,
     @Optional() private readonly runtimeConfig?: PlatformRuntimeConfigService,
@@ -95,12 +92,7 @@ export class UserService {
 
   async getSettings(request: Request, principal: AuthPrincipal) {
     const userId = this.requireUserId(principal);
-    const cached = this.settingsCache.get(this.settingsCacheKey(userId));
-    if (cached) return cached;
-
-    const document = await this.loadSettingsDocument(request, userId);
-    this.settingsCache.set(this.settingsCacheKey(userId), document);
-    return document;
+    return this.loadSettingsDocument(request, userId);
   }
 
   async updateSettings(
@@ -142,7 +134,6 @@ export class UserService {
       },
       policy,
     );
-    this.settingsCache.set(this.settingsCacheKey(userId), document);
     const profile = await this.loadProfile(request, userId);
     return {
       settings: document,
@@ -177,9 +168,6 @@ export class UserService {
     }
 
     const profile = await this.writeProfile(request, userId, patch);
-    if (dto.preferences !== undefined) {
-      this.settingsCache.delete(this.settingsCacheKey(userId));
-    }
     return {
       profile,
       userInfo: resolveUserInfo(principal, profile),
@@ -209,20 +197,10 @@ export class UserService {
     };
   }
 
-  private settingsCacheKey(userId: string): string {
-    return `${userId}:${USER_SETTINGS_SCHEMA_VERSION}`;
-  }
-
   private async loadProfileAndSettings(
     request: Request,
     userId: string,
   ): Promise<readonly [ProfileRow | null, UserSettingsDocument]> {
-    const cacheKey = this.settingsCacheKey(userId);
-    const cachedSettings = this.settingsCache.get(cacheKey);
-    if (cachedSettings) {
-      return [await this.loadProfile(request, userId), cachedSettings];
-    }
-
     const [profile, settingsRow] = await Promise.all([
       this.loadProfile(request, userId),
       this.loadSettingsRow(request, userId),
@@ -231,7 +209,6 @@ export class UserService {
       this.composeSettingsOverrides(settingsRow, profile?.preferences),
       await this.settingsPolicy(),
     );
-    this.settingsCache.set(cacheKey, document);
     return [profile, document];
   }
 

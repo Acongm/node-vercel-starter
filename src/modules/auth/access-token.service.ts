@@ -1,4 +1,4 @@
-import { Inject, Injectable, UnauthorizedException } from '@nestjs/common';
+import { Inject, Injectable, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { APP_CONFIG } from '../../common/tokens';
 import { AppConfig } from '../../config/app-config';
@@ -22,6 +22,7 @@ export class AccessTokenService {
   ) {}
 
   async issueForUser(user: AuthUserRecord) {
+    if (!this.config.auth.jwtSecret) throw new ServiceUnavailableException('Local login is not configured.');
     const claims: AccessTokenClaims = {
       sub: user.id,
       email: user.email,
@@ -55,6 +56,7 @@ export class AccessTokenService {
   }
 
   async verifyLocalAccessToken(token: string): Promise<AccessTokenClaims> {
+    if (!this.config.auth.jwtSecret) throw new UnauthorizedException();
     try {
       const payload = await this.jwtService.verifyAsync<AccessTokenClaims>(
         token,
