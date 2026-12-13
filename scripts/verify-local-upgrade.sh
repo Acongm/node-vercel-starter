@@ -35,3 +35,23 @@ diff -u "$baseline/expected" "$baseline/actual"
 preserved=$("${db[@]}" -c "select count(*) from public.user_settings where theme='dark' and default_prompt='before migration' and skills is null")
 test "$preserved" = 1
 echo "Verified ordered migrations and preserved existing settings"
+
+# Use a prior UTC day without changing the system clock or keeping a quota fixture.
+"${db[@]}" <<'SQL'
+begin;
+do $$
+declare
+  actor text := repeat(md5(gen_random_uuid()::text), 2);
+begin
+  insert into private.chat_daily_usage(actor_hash, quota_day, used)
+  values (actor, (now() at time zone 'UTC')::date - 1, 1);
+  if public.consume_chat_quota(actor, 1) is distinct from 1 then
+    raise exception 'prior day quota was not reset';
+  end if;
+  if public.consume_chat_quota(actor, 1) is not null then
+    raise exception 'daily limit was not enforced after reset';
+  end if;
+end $$;
+rollback;
+SQL
+echo "Verified UTC quota reset and same-day enforcement"
