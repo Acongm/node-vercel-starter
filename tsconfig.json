@@ -17,13 +17,11 @@
     "esModuleInterop": true,
     "moduleResolution": "node",
     "types": [
-      "node",
-      "jest"
+      "node"
     ]
   },
   "include": [
     "api/**/*.ts",
-    "src/**/*.ts",
-    "test/**/*.ts"
+    "src/**/*.ts"
   ]
 }

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { createClient } from '@supabase/supabase-js';
 
@@ -195,6 +196,31 @@ expectStatus(result, 200, 'anonymous B chat list');
 assert.deepEqual(result.body.chats.map((chat) => chat.id), [chatB.id]);
 
 const chatA = createdA[0];
+const turn = {
+  runId: randomUUID(),
+  clientMessageId: randomUUID(),
+  assistantMessageId: randomUUID(),
+  content: 'Verify a durable turn',
+};
+for (const attempt of ['initial send', 'idempotent replay']) {
+  const sent = await request(`/api/chats/${chatA.id}/messages/stream`, {
+    method: 'POST', token: userAToken, body: turn, signal: AbortSignal.timeout(30_000),
+  });
+  expectStatus(sent, 201, attempt);
+  assert.match(sent.response.headers.get('content-type'), /^text\/event-stream/);
+  const events = sent.body.split('\n').filter(line => line.startsWith('data: '))
+    .map(line => JSON.parse(line.slice(6)));
+  assert.equal(events.some(event => event.type === 'error'), false, JSON.stringify(events));
+  assert.ok(events.some(event => event.type === 'delta' && event.content));
+  assert.ok(events.some(event => event.type === 'persisted' && event.runId === turn.runId));
+  assert.equal(events.at(-1).type, 'done');
+  assert.equal(events.at(-1).status, 'complete');
+}
+result = await request(`/api/chats/${chatA.id}`, { token: userAToken });
+expectStatus(result, 200, 'restore after replay');
+assert.equal(result.body.messages.length, 2);
+assert.deepEqual(result.body.messages.map(message => message.role).sort(), ['assistant', 'user']);
+console.log('Verified stream completion, idempotent replay and persisted history.');
 
 result = await request(`/api/chats/${chatA.id}`, { token: userBToken });
 expectStatus(result, 404, 'B cannot load A chat');

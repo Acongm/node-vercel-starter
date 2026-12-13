@@ -40,8 +40,6 @@ export interface AppConfig {
   auth: {
     mode: AuthMode;
     jwtSecret: string;
-    /** HS256 secret for Supabase access tokens (legacy JWT secret). */
-    supabaseJwtSecret?: string;
     adminUsername?: string;
     adminPassword?: string;
     /** Lowercase emails that always resolve to platform role admin. */
@@ -205,9 +203,7 @@ export function loadAppConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     siteConfigPath: env.SITE_CONFIG_PATH || 'site.config.yaml',
     auth: {
       mode: enumValue(env.AUTH_MODE, authModes, 'none'),
-      jwtSecret: env.AUTH_JWT_SECRET || 'change-me',
-      supabaseJwtSecret:
-        env.SUPABASE_JWT_SECRET || env.AUTH_SUPABASE_JWT_SECRET,
+      jwtSecret: env.AUTH_JWT_SECRET?.trim() || '',
       adminUsername: env.AUTH_ADMIN_USERNAME,
       adminPassword: env.AUTH_ADMIN_PASSWORD,
       adminEmails: parseAdminEmails(env.AUTH_ADMIN_EMAILS),

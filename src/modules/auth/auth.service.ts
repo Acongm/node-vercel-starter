@@ -44,10 +44,10 @@ export class AuthService {
       adminLoginConfigured: adminConfigured,
       localLoginEnabled: true,
       registrationOpen: false,
-      supabaseJwtConfigured: Boolean(this.config.auth.supabaseJwtSecret),
+      supabaseJwtConfigured: Boolean(this.config.supabase.url && (this.config.supabase.publicKey || this.config.supabase.apiKey)),
       oauthConfigured: {
-        github: Boolean(oauth.githubClientId && oauth.githubClientSecret),
-        google: Boolean(oauth.googleClientId && oauth.googleClientSecret),
+        github: Boolean(this.config.auth.jwtSecret && oauth.githubClientId && oauth.githubClientSecret),
+        google: Boolean(this.config.auth.jwtSecret && oauth.googleClientId && oauth.googleClientSecret),
       },
       roles: ['anonymous', 'viewer', 'editor', 'admin'],
       tiers: ['anon', 'user'],

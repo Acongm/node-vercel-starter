@@ -299,7 +299,7 @@ export class ChatService {
           cancelled ? 'Request cancelled.' : this.errorMessage(error),
         );
       } catch {
-        // Preserve the original provider/persistence failure.
+        appLogger.error({ event: 'chat.run.finish.failed', runId: run.id });
       }
 
       if (cancelled) return;
@@ -574,7 +574,7 @@ export class ChatService {
     try {
       await this.repository.touch(request, chatId);
     } catch {
-      // updated_at is auxiliary to the durable message/run lifecycle.
+      appLogger.warn({ event: 'chat.touch.failed', chatId });
     }
   }
 
@@ -590,7 +590,7 @@ export class ChatService {
     try {
       await this.repository.update(request, chatId, { title });
     } catch {
-      // Auto-title failure must not invalidate an already completed run.
+      appLogger.warn({ event: 'chat.title.failed', chatId });
     }
   }
 
@@ -660,6 +660,7 @@ export class ChatService {
         skills: skills.length ? skills : undefined,
       };
     } catch {
+      appLogger.warn({ event: 'chat.settings.unavailable' });
       return undefined;
     }
   }

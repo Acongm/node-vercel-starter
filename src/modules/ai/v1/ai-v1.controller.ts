@@ -4,11 +4,7 @@ import { ChatLogWriterService } from '../../chat-logs/chat-log-writer.service';
 import { AiV1Service } from './ai-v1.service';
 import { AiCallerGuard, RequestWithCaller } from '../ai-caller.guard';
 import { ChatV1Dto } from './chat-v1.dto';
-
-function writeEvent(response: Response, event: Record<string, unknown>) {
-  response.write(`event: ${event.type}\n`);
-  response.write(`data: ${JSON.stringify(event)}\n\n`);
-}
+import { openEventStream } from '../../../common/sse-response';
 
 @Controller('api/ai/v1')
 @UseGuards(AiCallerGuard)
@@ -30,18 +26,7 @@ export class AiV1Controller {
     @Res() response: Response,
   ) {
     const principal = await this.aiV1Service.enforceRateLimit(req);
-    const abortController = new AbortController();
-    const onClose = () => abortController.abort();
-    req.on('close', onClose);
-
-    response.status(201);
-    response.set({
-      'content-type': 'text/event-stream; charset=utf-8',
-      'cache-control': 'no-cache, no-transform',
-      connection: 'keep-alive',
-      'x-accel-buffering': 'no',
-    });
-    response.flushHeaders();
+    const stream = openEventStream(response);
 
     let provider = '';
     let model = '';
@@ -53,7 +38,7 @@ export class AiV1Controller {
 
     try {
       for await (const event of this.aiV1Service.stream(dto, {
-        signal: abortController.signal,
+        signal: stream.signal,
         principal,
         requestId: req.requestId,
       })) {
@@ -73,17 +58,17 @@ export class AiV1Controller {
           totalTokens = event.totalTokens;
         }
 
-        writeEvent(response, event);
+        await stream.send(event);
       }
     } catch (error) {
-      if (!abortController.signal.aborted) {
-        writeEvent(response, {
+      if (!stream.signal.aborted) {
+        await stream.send({
           type: 'error',
           message: error instanceof Error ? error.message : 'AI stream failed.',
         });
       }
     } finally {
-      req.off('close', onClose);
+      stream.end();
       if (assistantMessage.trim()) {
         await this.chatLogWriter.logFromRequest(req, {
           endpoint: '/api/ai/v1/chat/stream',
@@ -99,7 +84,6 @@ export class AiV1Controller {
         });
       }
 
-      response.end();
     }
   }
 }

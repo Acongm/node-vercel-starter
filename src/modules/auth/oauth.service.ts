@@ -61,6 +61,7 @@ export class OAuthService {
   }
 
   isProviderConfigured(provider: OAuthProviderName): boolean {
+    if (!this.config.auth.jwtSecret) return false;
     if (provider === 'github') {
       return Boolean(
         this.config.auth.oauth.githubClientId &&
@@ -250,7 +251,8 @@ export class OAuthService {
   }
 
   private stateSecret(): string {
-    return this.config.auth.jwtSecret || 'change-me';
+    if (!this.config.auth.jwtSecret) throw new ServiceUnavailableException('OAuth is not configured.');
+    return this.config.auth.jwtSecret;
   }
 
   private sanitizeNext(next: string | undefined, fallback: string): string {
