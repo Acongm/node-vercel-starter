@@ -11,6 +11,10 @@ assert.notEqual(new URL(apiUrl).origin, new URL(peerUrl).origin);
 assert.ok(supabaseUrl, 'SUPABASE_URL is required');
 assert.ok(publishableKey, 'SUPABASE_PUBLISHABLE_KEY is required');
 
+for (const url of [supabaseUrl, apiUrl, peerUrl]) {
+  assert.ok(['localhost', '127.0.0.1'].includes(new URL(url).hostname), 'Local stack required');
+}
+
 const authOptions = {
   persistSession: false,
   autoRefreshToken: false,
@@ -294,6 +298,34 @@ function streamEvents(result) {
     .split('\n')
     .filter((line) => line.startsWith('data: '))
     .map((line) => JSON.parse(line.slice(6)));
+}
+
+// A single anonymous generation must cover both servers, including replays at quota.
+if (process.env.SITE_LIMIT_ANON_CHAT_PER_DAY === '1') {
+  const send = async (baseUrl, body) => streamEvents(
+    await request(`/api/chats/${chatB.id}/messages/stream`, {
+      method: 'POST', token: userBToken, baseUrl, body, signal: AbortSignal.timeout(30_000),
+    }),
+  );
+  const guestTurn = { ...turn, runId: randomUUID(), clientMessageId: randomUUID(), assistantMessageId: randomUUID() };
+  const invalid = await send(apiUrl, { ...guestTurn, parentMessageId: randomUUID() });
+  assert.equal(invalid.at(-1).code, 'CHAT_PARENT_NOT_FOUND');
+  const results = await Promise.all([send(apiUrl, guestTurn), send(peerUrl, guestTurn)]);
+  const endings = results.map(events => events.at(-1));
+  assert.equal(endings.filter(e => e.type === 'done' && !e.replayed).length, 1);
+  assert.ok(endings.every(e => e.type === 'done' || e.code === 'CHAT_RUN_IN_PROGRESS'));
+  const replay = await send(peerUrl, guestTurn);
+  assert.equal(replay.at(-1).replayed, true);
+  const denied = { ...guestTurn, runId: randomUUID(), clientMessageId: randomUUID(), assistantMessageId: randomUUID() };
+  assert.equal((await send(apiUrl, denied)).at(-1).code, 'CHAT_RATE_LIMIT');
+  const { data: runs, error } = await anonymousClient.from('chat_runs')
+    .select('id,status,completed_at').eq('chat_id', chatB.id);
+  failWith(error, 'load guest runs');
+  assert.equal(runs.length, 2);
+  assert.equal(runs.find(r => r.id === guestTurn.runId)?.status, 'complete');
+  assert.equal(runs.find(r => r.id === denied.runId)?.status, 'error');
+  assert.ok(runs.every(r => r.completed_at));
+  console.log('Verified one generation, peer replay, quota and terminal states.');
 }
 
 const unsupported = await request(`/api/chats/${chatA.id}/messages/stream`, {
