@@ -13,30 +13,23 @@ import { SupabaseRequestClientService } from '../auth/supabase-request-client.se
 import { PlatformRuntimeConfigService } from '../platform-config/platform-runtime-config.service';
 import { UpdateUserProfileDto } from './dto/update-user-profile.dto';
 import { UpdateUserSettingsDto } from './dto/update-user-settings.dto';
-import {
-  ProfileRow,
-  mergeSettingsPreferences,
-  resolveUserInfo,
-  resolveUserSettings,
-} from './user-info';
+import { ProfileRow, resolveUserInfo, resolveUserSettings } from './user-info';
 import {
   assertSettingsPatch,
-  mergeSettingsOverrides,
   overridesFromSettingsRow,
   readSettingsOverrides,
   resolveSettingsDocument,
   settingsPolicyFromModel,
   settingsRowPatch,
-  toPreferences,
+  type SettingsPatch,
   type SettingsOverrides,
   type UserSettingsDocument,
   type UserSettingsRow,
 } from './user-settings';
 
-const PROFILE_COLUMNS =
-  'id, display_name, avatar_url, preferences, created_at, updated_at';
+const PROFILE_COLUMNS = 'id, display_name, avatar_url, preferences, created_at, updated_at';
 const SETTINGS_COLUMNS =
-  'user_id, schema_version, language, theme, default_model, default_prompt, created_at, updated_at';
+  'user_id, schema_version, language, theme, default_model, default_prompt, skills, created_at, updated_at';
 
 export type UserMeResponse = {
   id: string;
@@ -66,18 +59,12 @@ export class UserService {
    */
   async me(request: Request, principal: AuthPrincipal): Promise<UserMeResponse> {
     const userId = this.requireUserId(principal);
-    const [profile, settings] = await this.loadProfileAndSettings(
-      request,
-      userId,
-    );
+    const [profile, settings] = await this.loadProfileAndSettings(request, userId);
     return this.toMeResponse(principal, profile, settings);
   }
 
   /** Explicit getUserInfo alias — same payload as /me. */
-  async getUserInfo(
-    request: Request,
-    principal: AuthPrincipal,
-  ): Promise<UserMeResponse> {
+  async getUserInfo(request: Request, principal: AuthPrincipal): Promise<UserMeResponse> {
     return this.me(request, principal);
   }
 
@@ -92,14 +79,11 @@ export class UserService {
 
   async getSettings(request: Request, principal: AuthPrincipal) {
     const userId = this.requireUserId(principal);
-    return this.loadSettingsDocument(request, userId);
+    const [, settings] = await this.loadProfileAndSettings(request, userId);
+    return settings;
   }
 
-  async updateSettings(
-    request: Request,
-    principal: AuthPrincipal,
-    dto: UpdateUserSettingsDto,
-  ) {
+  async updateSettings(request: Request, principal: AuthPrincipal, dto: UpdateUserSettingsDto) {
     if (
       dto.language === undefined &&
       dto.theme === undefined &&
@@ -114,44 +98,49 @@ export class UserService {
       });
     }
 
-    const policy = await this.settingsPolicy();
-    assertSettingsPatch(dto, policy);
     const userId = this.requireUserId(principal);
-    const current = await this.loadSettingsOverrides(request, userId);
-    const next = this.mergeSettingsPatch(current, dto);
-    const row = await this.writeSettings(request, userId, next);
-    if (dto.skills !== undefined) {
-      await this.persistAgentSkills(request, userId, next.chat?.skills ?? []);
-    }
-    const persisted = overridesFromSettingsRow(row);
-    const document = resolveSettingsDocument(
-      {
-        ...persisted,
-        chat: {
-          ...persisted.chat,
-          ...(next.chat?.skills !== undefined ? { skills: next.chat.skills } : {}),
-        },
-      },
-      policy,
-    );
-    const profile = await this.loadProfile(request, userId);
+    const [policy, profile, existing] = await Promise.all([
+      this.settingsPolicy(),
+      this.loadProfile(request, userId),
+      this.loadSettingsRow(request, userId),
+    ]);
+
+    // Only the first write imports legacy settings. Further patches omit untouched columns.
+    const legacy = existing ? {} : readSettingsOverrides(profile?.preferences);
+    const prefs = readSettingsOverrides(dto.preferences);
+    const patch: SettingsPatch = {
+      language: dto.language ?? prefs.language ?? legacy.language,
+      theme: dto.theme ?? prefs.theme ?? legacy.theme,
+      defaultModel: dto.defaultModel ?? prefs.chat?.defaultModel ?? legacy.chat?.defaultModel,
+      defaultPrompt:
+        dto.defaultPrompt !== undefined
+          ? dto.defaultPrompt
+          : prefs.chat?.defaultPrompt ?? legacy.chat?.defaultPrompt,
+      skills: dto.skills !== undefined ? dto.skills : prefs.chat?.skills,
+    };
+    assertSettingsPatch(patch, policy);
+    const { data, error } = await this.supabaseClients
+      .create(request)
+      .from('user_settings')
+      .upsert({ user_id: userId, ...settingsRowPatch(patch) }, { onConflict: 'user_id' })
+      .select(SETTINGS_COLUMNS)
+      .single<UserSettingsRow>();
+    if (error) throw new Error(`Failed to save user settings: ${error.message}`);
     return {
-      settings: document,
+      settings: resolveSettingsDocument(
+        this.composeSettingsOverrides(data, profile?.preferences),
+        policy,
+      ),
       userInfo: resolveUserInfo(principal, profile),
     };
   }
 
-  async updateProfile(
-    request: Request,
-    principal: AuthPrincipal,
-    dto: UpdateUserProfileDto,
-  ) {
+  async updateProfile(request: Request, principal: AuthPrincipal, dto: UpdateUserProfileDto) {
     const userId = this.requireUserId(principal);
     const patch: Record<string, unknown> = {};
 
     if (dto.displayName !== undefined) {
-      patch.display_name =
-        dto.displayName === null ? null : dto.displayName.trim();
+      patch.display_name = dto.displayName === null ? null : dto.displayName.trim();
     }
     if (dto.avatarUrl !== undefined) {
       patch.avatar_url = dto.avatarUrl;
@@ -212,27 +201,6 @@ export class UserService {
     return [profile, document];
   }
 
-  private async loadSettingsDocument(
-    request: Request,
-    userId: string,
-  ): Promise<UserSettingsDocument> {
-    return resolveSettingsDocument(
-      await this.loadSettingsOverrides(request, userId),
-      await this.settingsPolicy(),
-    );
-  }
-
-  private async loadSettingsOverrides(
-    request: Request,
-    userId: string,
-  ): Promise<SettingsOverrides> {
-    const [row, profile] = await Promise.all([
-      this.loadSettingsRow(request, userId),
-      this.loadProfile(request, userId),
-    ]);
-    return this.composeSettingsOverrides(row, profile?.preferences);
-  }
-
   private composeSettingsOverrides(
     row: UserSettingsRow | null,
     preferences: Record<string, unknown> | null | undefined,
@@ -240,7 +208,7 @@ export class UserService {
     const fromPrefs = readSettingsOverrides(preferences);
     if (!row) return fromPrefs;
     const fromRow = overridesFromSettingsRow(row);
-    if (!fromPrefs.chat?.skills) return fromRow;
+    if (row.skills !== null || !fromPrefs.chat?.skills) return fromRow;
     return {
       ...fromRow,
       chat: {
@@ -248,49 +216,6 @@ export class UserService {
         skills: fromPrefs.chat.skills,
       },
     };
-  }
-
-  private async persistAgentSkills(
-    request: Request,
-    userId: string,
-    skills: NonNullable<SettingsOverrides['chat']>['skills'],
-  ): Promise<void> {
-    const profile = await this.loadProfile(request, userId);
-    const preferences =
-      profile?.preferences && typeof profile.preferences === 'object'
-        ? { ...profile.preferences }
-        : {};
-    const chat =
-      preferences.chat &&
-      typeof preferences.chat === 'object' &&
-      !Array.isArray(preferences.chat)
-        ? { ...(preferences.chat as Record<string, unknown>) }
-        : {};
-    if (skills && skills.length > 0) {
-      chat.skills = skills;
-    } else {
-      delete chat.skills;
-    }
-    if (Object.keys(chat).length > 0) {
-      preferences.chat = chat;
-    } else {
-      delete preferences.chat;
-    }
-    await this.writeProfile(request, userId, { preferences });
-  }
-
-  private mergeSettingsPatch(
-    current: SettingsOverrides,
-    dto: UpdateUserSettingsDto,
-  ): SettingsOverrides {
-    const fromPreferences = dto.preferences
-      ? readSettingsOverrides(
-          mergeSettingsPreferences(toPreferences(current), {
-            preferences: dto.preferences,
-          }),
-        )
-      : current;
-    return mergeSettingsOverrides(fromPreferences, dto);
   }
 
   private async loadSettingsRow(
@@ -310,39 +235,6 @@ export class UserService {
     return (data as UserSettingsRow | null) ?? null;
   }
 
-  private async writeSettings(
-    request: Request,
-    userId: string,
-    overrides: SettingsOverrides,
-  ): Promise<UserSettingsRow> {
-    const client = this.supabaseClients.create(request);
-    const patch = settingsRowPatch(overrides);
-    const { data: updated, error: updateError } = await client
-      .from('user_settings')
-      .update(patch)
-      .eq('user_id', userId)
-      .select(SETTINGS_COLUMNS)
-      .maybeSingle();
-
-    if (updateError) {
-      throw new Error(`Failed to update user settings: ${updateError.message}`);
-    }
-    if (updated) {
-      return updated as UserSettingsRow;
-    }
-
-    const { data: inserted, error: insertError } = await client
-      .from('user_settings')
-      .insert({ user_id: userId, ...patch })
-      .select(SETTINGS_COLUMNS)
-      .single();
-
-    if (insertError) {
-      throw new Error(`Failed to create user settings: ${insertError.message}`);
-    }
-    return inserted as UserSettingsRow;
-  }
-
   private async settingsPolicy() {
     const defaultModel = this.runtimeConfig
       ? await this.runtimeConfig.getDefaultModel()
@@ -350,10 +242,7 @@ export class UserService {
     return settingsPolicyFromModel(defaultModel);
   }
 
-  private async loadProfile(
-    request: Request,
-    userId: string,
-  ): Promise<ProfileRow | null> {
+  private async loadProfile(request: Request, userId: string): Promise<ProfileRow | null> {
     const client = this.supabaseClients.create(request);
     const { data: profile, error } = await client
       .from('profiles')

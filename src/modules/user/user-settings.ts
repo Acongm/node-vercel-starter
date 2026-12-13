@@ -130,46 +130,6 @@ export function resolveSettingsDocument(
   };
 }
 
-export function mergeSettingsOverrides(
-  current: SettingsOverrides | null | undefined,
-  patch: SettingsPatch,
-): SettingsOverrides {
-  const next: SettingsOverrides = {
-    ...(current ?? {}),
-    chat: current?.chat ? { ...current.chat } : undefined,
-  };
-
-  if (patch.language !== undefined) next.language = patch.language;
-  if (patch.theme !== undefined) next.theme = patch.theme;
-
-  if (
-    patch.defaultModel !== undefined ||
-    patch.defaultPrompt !== undefined ||
-    patch.skills !== undefined
-  ) {
-    const chat = { ...(next.chat ?? {}) };
-    if (patch.defaultModel !== undefined) {
-      chat.defaultModel = patch.defaultModel;
-    }
-    if (patch.defaultPrompt === null) {
-      delete chat.defaultPrompt;
-    } else if (patch.defaultPrompt !== undefined) {
-      chat.defaultPrompt = patch.defaultPrompt;
-    }
-    if (patch.skills === null) {
-      delete chat.skills;
-    } else if (patch.skills !== undefined) {
-      chat.skills = patch.skills;
-    }
-    next.chat = Object.keys(chat).length ? chat : undefined;
-  }
-
-  if (next.chat && Object.keys(next.chat).length === 0) {
-    delete next.chat;
-  }
-  return next;
-}
-
 export function assertSettingsPatch(
   patch: SettingsPatch,
   policy: SettingsPolicy,
@@ -278,6 +238,7 @@ export type UserSettingsRow = {
   theme: string | null;
   default_model: string | null;
   default_prompt: string | null;
+  skills: AgentSkill[] | null;
 };
 
 export function overridesFromSettingsRow(
@@ -289,23 +250,20 @@ export function overridesFromSettingsRow(
     chat: {
       defaultModel: row.default_model ?? undefined,
       defaultPrompt: row.default_prompt ?? undefined,
+      skills: row.skills,
     },
   });
 }
 
-export function settingsRowPatch(overrides: SettingsOverrides): {
-  schema_version: number;
-  language: string | null;
-  theme: string | null;
-  default_model: string | null;
-  default_prompt: string | null;
-} {
+/** Only supplied columns participate in the PostgREST upsert. */
+export function settingsRowPatch(patch: SettingsPatch) {
   return {
     schema_version: USER_SETTINGS_SCHEMA_VERSION,
-    language: overrides.language ?? null,
-    theme: overrides.theme ?? null,
-    default_model: overrides.chat?.defaultModel ?? null,
-    default_prompt: overrides.chat?.defaultPrompt ?? null,
+    ...(patch.language !== undefined && { language: patch.language }),
+    ...(patch.theme !== undefined && { theme: patch.theme }),
+    ...(patch.defaultModel !== undefined && { default_model: patch.defaultModel }),
+    ...(patch.defaultPrompt !== undefined && { default_prompt: patch.defaultPrompt }),
+    ...(patch.skills !== undefined && { skills: patch.skills ?? [] }),
   };
 }
 

@@ -1,4 +1,6 @@
-import { Injectable } from '@nestjs/common';
+import { createHash } from 'node:crypto';
+import { SupabaseAdminClientService } from '../admin-insights/supabase-admin-client.service';
+import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { AuthTier } from '../auth/roles';
 
 export interface RateLimitDecision {
@@ -7,68 +9,42 @@ export interface RateLimitDecision {
   remaining: number;
   resetAt: string;
   tier: AuthTier;
-  identity: string;
 }
 
 @Injectable()
 export class ChatRateLimitService {
-  private readonly counters = new Map<string, number>();
+  constructor(private readonly supabase: SupabaseAdminClientService) {}
 
-  consume(input: {
+  async consume(input: {
     tier: AuthTier;
     userId?: string | null;
     clientId?: string;
     serviceId?: string;
     limit: number;
-    now?: Date;
-  }): RateLimitDecision {
-    const now = input.now ?? new Date();
-    const day = now.toISOString().slice(0, 10);
+  }): Promise<RateLimitDecision> {
     const identity = input.serviceId
       ? `svc:${input.serviceId}`
       : input.userId
-        ? input.tier === 'user'
-          ? `user:${input.userId}`
-          : `anon-user:${input.userId}`
-        : `anon:${input.clientId || 'anonymous'}`;
-    const key = `${identity}:${day}`;
-    const used = this.counters.get(key) ?? 0;
+      ? input.tier === 'user'
+        ? `user:${input.userId}`
+        : `anon-user:${input.userId}`
+      : `anon:${input.clientId || 'anonymous'}`;
     const limit = Math.max(0, Math.floor(input.limit));
-    const resetAt = new Date(
-      Date.UTC(
-        now.getUTCFullYear(),
-        now.getUTCMonth(),
-        now.getUTCDate() + 1,
-        0,
-        0,
-        0,
-      ),
-    ).toISOString();
-
-    if (used >= limit) {
-      return {
-        allowed: false,
-        limit,
-        remaining: 0,
-        resetAt,
-        tier: input.tier,
-        identity,
-      };
+    const { data: used, error } = await this.supabase.getClient().rpc('consume_chat_quota', {
+      p_actor_hash: createHash('sha256').update(identity).digest('hex'),
+      p_limit: limit,
+    });
+    if (error || (used !== null && !Number.isInteger(used))) {
+      throw new ServiceUnavailableException('Chat quota is unavailable.');
     }
-
-    this.counters.set(key, used + 1);
+    const reset = new Date();
+    reset.setUTCHours(24, 0, 0, 0);
     return {
-      allowed: true,
+      allowed: used !== null,
       limit,
-      remaining: Math.max(0, limit - used - 1),
-      resetAt,
+      remaining: used === null ? 0 : Math.max(0, limit - used),
+      resetAt: reset.toISOString(),
       tier: input.tier,
-      identity,
     };
-  }
-
-  /** Test helper */
-  reset() {
-    this.counters.clear();
   }
 }

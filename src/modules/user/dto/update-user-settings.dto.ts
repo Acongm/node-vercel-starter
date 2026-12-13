@@ -1,5 +1,22 @@
-import { IsArray, IsIn, IsObject, IsString, Length, ValidateIf } from 'class-validator';
+import { Type } from 'class-transformer';
+import {
+  IsBoolean,
+  ValidateNested,
+  IsArray,
+  IsIn,
+  IsObject,
+  IsString,
+  Length,
+  ValidateIf,
+} from 'class-validator';
 import type { AgentSkill } from '../user-settings';
+
+class SkillDto implements AgentSkill {
+  @IsString() id: string;
+  @IsString() name: string;
+  @IsString() content: string;
+  @IsBoolean() enabled: boolean;
+}
 
 export class UpdateUserSettingsDto {
   @ValidateIf((_, value) => value !== undefined)
@@ -23,7 +40,9 @@ export class UpdateUserSettingsDto {
 
   @ValidateIf((_, value) => value !== undefined && value !== null)
   @IsArray()
-  skills?: AgentSkill[] | null;
+  @ValidateNested({ each: true })
+  @Type(() => SkillDto)
+  skills?: SkillDto[] | null;
 
   /**
    * Shallow-merge into preferences. Known keys (language/theme) may also be
