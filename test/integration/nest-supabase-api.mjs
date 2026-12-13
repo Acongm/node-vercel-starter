@@ -285,6 +285,7 @@ const turn = {
   clientMessageId: randomUUID(),
   assistantMessageId: randomUUID(),
   content: 'Verify a durable turn',
+  model: 'deepseek-flash',
 };
 function streamEvents(result) {
   expectStatus(result, 201, 'chat stream');
@@ -294,6 +295,11 @@ function streamEvents(result) {
     .filter((line) => line.startsWith('data: '))
     .map((line) => JSON.parse(line.slice(6)));
 }
+
+const unsupported = await request(`/api/chats/${chatA.id}/messages/stream`, {
+  method: 'POST', token: userAToken, body: { ...turn, model: 'unknown' },
+});
+expectStatus(unsupported, 400, 'reject unsupported model');
 
 const invalidParent = await request(`/api/chats/${chatA.id}/messages/stream`, {
   method: 'POST',
@@ -314,6 +320,12 @@ for (const baseUrl of [apiUrl, peerUrl]) {
     signal: AbortSignal.timeout(30_000),
   });
   const events = streamEvents(sent);
+  assert.ok(!events.some((event) => event.type === 'thinking'));
+  if (baseUrl === apiUrl) {
+    const meta = events.find((event) => event.type === 'meta');
+    assert.equal(meta.model, turn.model);
+    assert.equal(meta.enableThinking, false);
+  }
   assert.equal(
     events.some((event) => event.type === 'error'),
     false,
@@ -331,7 +343,33 @@ assert.deepEqual(result.body.messages.map((message) => message.role).sort(), [
   'assistant',
   'user',
 ]);
-console.log('Verified invalid parent rejection, stream completion, cross-instance replay and history.');
+const firstAnswer = result.body.messages.find((message) => message.role === 'assistant');
+assert.equal(firstAnswer.metadata.model, turn.model);
+const followUp = await request(`/api/chats/${chatA.id}/messages/stream`, {
+  method: 'POST',
+  token: userAToken,
+  body: {
+    runId: randomUUID(),
+    parentMessageId: firstAnswer.id,
+    content: 'Follow up using Pro',
+    model: 'deepseek-v4-pro',
+  },
+  signal: AbortSignal.timeout(30_000),
+});
+const pro = streamEvents(followUp);
+const meta = pro.find((event) => event.type === 'meta');
+assert.equal(meta.model, 'deepseek-v4-pro');
+assert.equal(meta.enableThinking, true);
+assert.ok(pro.some((event) => event.type === 'thinking' && event.content));
+assert.equal(pro.at(-1).status, 'complete');
+result = await request(`/api/chats/${chatA.id}`, { token: userAToken, baseUrl: peerUrl });
+expectStatus(result, 200, 'restore after model switch');
+const replies = result.body.messages.filter((message) => message.role === 'assistant');
+assert.equal(replies.length, 2);
+const proAnswer = replies.find((message) => message.metadata.model === 'deepseek-v4-pro');
+assert.ok(proAnswer.parts.some((part) => part.type === 'reasoning' && part.text));
+assert.equal(replies.find((message) => message.id === firstAnswer.id).metadata.model, turn.model);
+console.log('Verified Flash, Pro reasoning, model isolation, cross-instance replay and history.');
 
 result = await request(`/api/chats/${chatA.id}`, { token: userBToken });
 expectStatus(result, 404, 'B cannot load A chat');

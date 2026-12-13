@@ -159,7 +159,9 @@ export class PlatformRuntimeConfigService {
       apiKey: resolved.secrets.get('llm.api_key') || this.appConfig.ai.apiKey,
       maxTokensDefault: body.chat.maxTokensDefault,
       thinkingMaxTokens: body.chat.thinkingMaxTokens,
-      webSearchApiKey: await this.getWebSearchApiKey(),
+      webSearchApiKey: body.webSearch.enabled
+        ? resolved.secrets.get('web_search.api_key') || this.appConfig.ai.webSearchApiKey
+        : undefined,
     };
   }
 

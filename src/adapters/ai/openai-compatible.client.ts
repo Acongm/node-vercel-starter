@@ -1,3 +1,5 @@
+import { createParser } from 'eventsource-parser';
+import { z } from 'zod';
 import { HttpException } from '@nestjs/common';
 import {
   AiChatInput,
@@ -18,6 +20,25 @@ import {
   reasoningFromDelta,
   splitThinkDelta,
 } from './think-text';
+
+const streamChunk = z.object({
+  choices: z.array(z.object({
+    delta: z.object({
+      reasoning_content: z.string().nullish(),
+      content: z.string().nullish(),
+      reasoning: z.string().nullish(),
+      thinking: z.string().nullish(),
+      thought: z.string().nullish(),
+    }).nullish(),
+    finish_reason: z.string().nullish(),
+  })).optional(),
+  usage: z.object({
+    prompt_tokens: z.number().optional(),
+    completion_tokens: z.number().optional(),
+    total_tokens: z.number().optional(),
+  }).nullish(),
+  error: z.object({ message: z.string().optional() }).nullish(),
+});
 
 const MAX_SUMMARY_CONTENT_LENGTH = 3000;
 const MAX_CHAT_MAX_TOKENS = 8192;
@@ -106,6 +127,8 @@ export class OpenAiCompatibleClient implements AiClient {
       throw new Error('AI_API_KEY is required for AI_PROVIDER=openai or custom.');
     }
 
+    const model = input.model ?? this.config.model;
+    yield { type: 'meta', provider: this.config.provider, model };
     const response = await fetch(`${this.config.baseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
@@ -113,12 +136,14 @@ export class OpenAiCompatibleClient implements AiClient {
         'content-type': 'application/json',
       },
       body: JSON.stringify({
-        model: this.config.model,
+        model,
         messages: messagesFor(input),
         stream: true,
         stream_options: { include_usage: true },
         max_tokens: resolveMaxTokens(input, this.config),
-        ...thinkingPayload(input.enableThinking),
+        ...(model.startsWith('deepseek-')
+          ? { thinking: { type: input.enableThinking ? 'enabled' : 'disabled' } }
+          : thinkingPayload(input.enableThinking)),
       }),
       signal: input.signal,
     });
@@ -136,99 +161,51 @@ export class OpenAiCompatibleClient implements AiClient {
 
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
-    let buffer = '';
-    let doneEmitted = false;
     const thinkState = createThinkSplitState();
-
-    const parseFrame = (frame: string): AiStreamEvent[] => {
-      const data = frame
-        .split(/\r?\n/)
-        .filter((line) => line.startsWith('data:'))
-        .map((line) => line.slice(5).trimStart())
-        .join('\n');
-      if (!data) return [];
-      if (data.trim() === '[DONE]') {
-        doneEmitted = true;
-        return [{ type: 'done' }];
-      }
-
-      let payload: {
-        choices?: Array<{
-          delta?: {
-            content?: string;
-            reasoning_content?: string;
-            reasoning?: string;
-            thinking?: string;
-            thought?: string;
-          };
-        }>;
-        usage?: {
-          prompt_tokens?: number;
-          completion_tokens?: number;
-          total_tokens?: number;
-        };
-        error?: { message?: string };
-      };
-      try {
-        payload = JSON.parse(data);
-      } catch {
-        return [];
-      }
-      if (payload.error) {
-        throw new Error(payload.error.message || 'AI provider stream failed.');
-      }
-
-      const events: AiStreamEvent[] = [];
-      const delta = payload.choices?.[0]?.delta;
-      const tagged = splitThinkDelta(streamText(delta?.content), thinkState);
-      const thinking =
-        reasoningFromDelta(delta ?? {}) || tagged.thinking;
-      const content = tagged.text;
-      if (thinking) events.push({ type: 'thinking', content: thinking });
-      if (content) events.push({ type: 'delta', content });
-      if (payload.usage) {
-        events.push({
-          type: 'usage',
-          promptTokens: payload.usage.prompt_tokens || 0,
-          completionTokens: payload.usage.completion_tokens || 0,
-          totalTokens: payload.usage.total_tokens || 0,
-        });
-      }
-      return events;
-    };
+    const frames: string[] = [];
+    const parser = createParser({
+      onEvent: ({ data }) => frames.push(data),
+      onError(error) { throw error; },
+    });
 
     try {
       while (true) {
-        if (input.signal?.aborted) {
-          await reader.cancel();
-          break;
+        const { value, done } = await reader.read();
+        parser.feed(decoder.decode(value, { stream: !done }));
+        for (const data of frames) {
+          if (data.trim() === '[DONE]') {
+            const tail = flushThinkSplit(thinkState);
+            if (tail.thinking) yield { type: 'thinking', content: tail.thinking };
+            if (tail.text) yield { type: 'delta', content: tail.text };
+            yield { type: 'done' };
+            return;
+          }
+          const chunk = streamChunk.parse(JSON.parse(data));
+          if (chunk.error) throw new Error(chunk.error.message || 'AI provider stream failed.');
+          const choice = chunk.choices?.[0];
+          if (choice?.finish_reason && choice.finish_reason !== 'stop') {
+            throw new Error('AI provider stopped early: ' + choice.finish_reason);
+          }
+          const delta = choice?.delta;
+          const tagged = splitThinkDelta(streamText(delta?.content), thinkState);
+          const thinking = reasoningFromDelta(delta ?? {}) || tagged.thinking;
+          if (thinking) yield { type: 'thinking', content: thinking };
+          if (tagged.text) yield { type: 'delta', content: tagged.text };
+          if (chunk.usage) {
+            yield {
+              type: 'usage',
+              promptTokens: chunk.usage.prompt_tokens ?? 0,
+              completionTokens: chunk.usage.completion_tokens ?? 0,
+              totalTokens: chunk.usage.total_tokens ?? 0,
+            };
+          }
         }
-        const result = await reader.read();
-        buffer += decoder.decode(result.value, { stream: !result.done });
-        const frames = buffer.split(/\r?\n\r?\n/);
-        buffer = frames.pop() || '';
-        for (const frame of frames) {
-          for (const event of parseFrame(frame)) yield event;
-        }
-        if (result.done) break;
+        frames.length = 0;
+        if (done) throw new Error('AI provider stream ended without [DONE].');
       }
-      if (buffer.trim()) {
-        for (const event of parseFrame(buffer)) yield event;
-      }
-      const leftover = flushThinkSplit(thinkState);
-      if (leftover.thinking) {
-        yield { type: 'thinking', content: leftover.thinking };
-      }
-      if (leftover.text) {
-        yield { type: 'delta', content: leftover.text };
-      }
-      if (!doneEmitted) yield { type: 'done' };
-    } catch (error) {
-      if (input.signal?.aborted) {
-        yield { type: 'done' };
-        return;
-      }
-      throw error;
+    } finally {
+      void reader.cancel().catch(() => undefined);
+      reader.releaseLock();
     }
   }
 
