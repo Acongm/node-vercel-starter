@@ -536,7 +536,25 @@ assert.equal(replies.length, 2);
 const proAnswer = replies.find((message) => message.metadata.model === 'deepseek-v4-pro');
 assert.ok(proAnswer.parts.some((part) => part.type === 'reasoning' && part.text));
 assert.equal(replies.find((message) => message.id === firstAnswer.id).metadata.model, turn.model);
-console.log('Verified Flash, Pro reasoning, model isolation, cross-instance replay and history.');
+const { data: completedRuns, error: timingsError } = await permanentClient.from('chat_runs')
+  .select('assistant_message_id,metadata').eq('chat_id', chatA.id).eq('status', 'complete');
+failWith(timingsError, 'load completed run timings');
+assert.equal(completedRuns.length, 2);
+for (const answer of [firstAnswer, proAnswer]) {
+  const run = completedRuns.find(row => row.assistant_message_id === answer.id);
+  assert.equal(run.metadata.model, answer.metadata.model);
+  const timings = run.metadata.timingsMs;
+  assert.ok(Number.isInteger(timings.modelStart) && timings.modelStart >= 0);
+  assert.ok(Number.isInteger(timings.firstText) && timings.firstText >= timings.modelStart);
+  if (answer.id === firstAnswer.id) {
+    assert.equal(Object.hasOwn(timings, 'firstReasoning'), false);
+  } else {
+    assert.ok(Number.isInteger(timings.firstReasoning));
+    assert.ok(timings.modelStart <= timings.firstReasoning && timings.firstReasoning <= timings.firstText);
+  }
+  assert.equal(Object.hasOwn(answer.metadata, 'timingsMs'), false);
+}
+console.log('Verified Flash and Pro timings on completed runs after replay and model switch.');
 
 // Different runs must never silently share a client ID with different content.
 const sendToA = async (baseUrl, body) => streamEvents(

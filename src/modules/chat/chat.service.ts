@@ -143,7 +143,9 @@ export class ChatService {
     let streamDone = false;
     const trace = { requestId, chatId: id, runId: run.id };
     const mark = (event: string) => {
-      appLogger.info({ event, ...trace, model: model || dto.model, durationMs: Date.now() - startedAt });
+      const durationMs = Date.now() - startedAt;
+      appLogger.info({ event, ...trace, model: model || dto.model, durationMs });
+      return durationMs;
     };
 
     // A consumer may return at any yield, including user-persisted.
@@ -180,7 +182,9 @@ export class ChatService {
       signal?.throwIfAborted();
       await this.aiV1Service.enforceRateLimit(request, principal);
       signal?.throwIfAborted();
-      mark('chat.model.start');
+      const modelStart = mark('chat.model.start');
+      let firstReasoning: number | undefined;
+      let firstText: number | undefined;
       for await (const event of this.aiV1Service.stream(chatDto, {
         requestId,
         signal,
@@ -193,10 +197,10 @@ export class ChatService {
         } else if (event.type === 'sources') {
           sources = event.sources;
         } else if (event.type === 'thinking') {
-          if (!reasoning && event.content) mark('chat.first_reasoning');
+          if (!reasoning && event.content) firstReasoning = mark('chat.first_reasoning');
           reasoning += event.content;
         } else if (event.type === 'delta') {
-          if (!assistantText && event.content) mark('chat.first_text');
+          if (!assistantText && event.content) firstText = mark('chat.first_text');
           assistantText += event.content;
         } else if (event.type === 'usage') {
           promptTokens = event.promptTokens;
@@ -263,6 +267,7 @@ export class ChatService {
           provider,
           model,
           usage: { promptTokens, completionTokens, totalTokens },
+          timingsMs: { modelStart, firstReasoning, firstText },
           clientMessageId: dto.clientMessageId || null,
           assistantMessageId: dto.assistantMessageId || null,
         },
