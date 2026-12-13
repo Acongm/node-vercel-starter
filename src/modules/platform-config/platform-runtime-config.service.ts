@@ -184,7 +184,10 @@ export class PlatformRuntimeConfigService {
     return resolved.document.knowledgeBase.summariesUrl;
   }
 
-  async getServiceCallers(): Promise<ServiceCaller[]> {
+  async getCallerPolicy(): Promise<{
+    serviceCallers: ServiceCaller[];
+    allowedCallSources: string[];
+  }> {
     const resolved = await this.resolve(true);
     const callers: ServiceCaller[] = [];
     for (const caller of resolved.document.callers.serviceCallers) {
@@ -194,16 +197,11 @@ export class PlatformRuntimeConfigService {
       if (!key?.trim()) continue;
       callers.push({ id: caller.id, key: key.trim() });
     }
-    if (callers.length === 0) {
-      return this.appConfig.serviceCallers;
-    }
-    return callers;
-  }
-
-  async getAllowedCallSources(): Promise<string[]> {
-    const resolved = await this.resolve(true);
     const sources = resolved.document.callers.allowedCallSources;
-    return sources.length ? sources : this.appConfig.allowedCallSources;
+    return {
+      serviceCallers: callers.length ? callers : this.appConfig.serviceCallers,
+      allowedCallSources: sources.length ? sources : this.appConfig.allowedCallSources,
+    };
   }
 
   async isOpenApiEnabled(): Promise<boolean> {
