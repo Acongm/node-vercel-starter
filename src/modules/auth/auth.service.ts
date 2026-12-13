@@ -42,7 +42,7 @@ export class AuthService {
     return {
       authMode: adminConfigured ? 'jwt' : this.config.auth.mode,
       adminLoginConfigured: adminConfigured,
-      localLoginEnabled: true,
+      localLoginEnabled: Boolean(this.config.auth.jwtSecret) && this.config.auth.mode !== 'external',
       registrationOpen: false,
       supabaseJwtConfigured: Boolean(this.config.supabase.url && (this.config.supabase.publicKey || this.config.supabase.apiKey)),
       oauthConfigured: {

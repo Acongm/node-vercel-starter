@@ -32,3 +32,9 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      - name: Check isolated Vercel handler login configurations
+        run: |
+          for mode in missing placeholder configured; do
+            node test/integration/login-config.mjs "$mode"
+          done

@@ -9,8 +9,8 @@
     "build:admin": "node scripts/build-admin.mjs",
     "build:all": "npm run build && npm run build:admin",
     "vercel-build": "npm run build:all",
-    "start": "node dist/src/main.js",
-    "start:dev": "nest start --watch",
+    "start": "node --env-file-if-exists=.env --env-file-if-exists=.env.local dist/src/main.js",
+    "start:dev": "node --env-file-if-exists=.env --env-file-if-exists=.env.local --watch -r ts-node/register src/main.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "seed:auth-user": "ts-node scripts/seed-auth-user.ts",
     "test:integration": "node test/integration/supabase-chat-rls.mjs && node test/integration/nest-supabase-api.mjs"
