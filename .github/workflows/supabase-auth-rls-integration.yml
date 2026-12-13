@@ -56,45 +56,23 @@ jobs:
       - name: Build Nest application
         run: npm run build
 
-      - name: Start Nest against isolated Supabase
+      - name: Verify login and Chat across two Nest instances on isolated Supabase
         shell: bash
         env:
-          PORT: "3100"
           DATA_MODE: memory
           FILE_MODE: memory
           AUTH_MODE: none
           AI_PROVIDER: mock
         run: |
-          nohup npm start >/tmp/nest-supabase.log 2>&1 &
-          echo $! >/tmp/nest-supabase.pid
-          for attempt in $(seq 1 30); do
-            status="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3100/api/user/me || true)"
-            if [ "$status" = "401" ]; then
-              echo "Nest is ready and SupabaseAuthGuard is active."
-              exit 0
-            fi
-            sleep 1
+          trap 'kill $(jobs -pr) 2>/dev/null || true' EXIT
+          for port in 3100 3101; do
+            PORT="$port" node dist/src/main.js &
           done
-          echo "Nest did not become ready."
-          cat /tmp/nest-supabase.log || true
-          exit 1
-
-      - name: Exercise Nest Guard, User and Chat APIs with real Supabase JWTs
-        env:
-          NEST_API_URL: http://127.0.0.1:3100
-        run: node test/integration/nest-supabase-api.mjs
-
-      - name: Show Nest logs on failure
-        if: failure()
-        run: cat /tmp/nest-supabase.log || true
-
-      - name: Stop Nest application
-        if: always()
-        shell: bash
-        run: |
-          if [ -f /tmp/nest-supabase.pid ]; then
-            kill "$(cat /tmp/nest-supabase.pid)" || true
-          fi
+          for port in 3100 3101; do
+            status=$(curl -s -o /dev/null -w '%{http_code}' --retry 15 --retry-delay 1 --retry-connrefused "http://127.0.0.1:$port/api/user/me")
+            test "$status" = 401
+          done
+          node test/integration/nest-supabase-api.mjs
 
       - name: Stop local Supabase stack
         if: always()

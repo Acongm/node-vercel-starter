@@ -5,6 +5,8 @@ import { createClient } from '@supabase/supabase-js';
 const supabaseUrl = process.env.SUPABASE_URL;
 const publishableKey = process.env.SUPABASE_PUBLISHABLE_KEY;
 const apiUrl = process.env.NEST_API_URL || 'http://127.0.0.1:3100';
+const peerUrl = process.env.NEST_PEER_API_URL || 'http://127.0.0.1:3101';
+assert.notEqual(new URL(apiUrl).origin, new URL(peerUrl).origin);
 
 assert.ok(supabaseUrl, 'SUPABASE_URL is required');
 assert.ok(publishableKey, 'SUPABASE_PUBLISHABLE_KEY is required');
@@ -23,8 +25,8 @@ function failWith(error, context) {
 }
 
 async function request(path, options = {}) {
-  const { token, body, headers, ...init } = options;
-  const response = await fetch(`${apiUrl}${path}`, {
+  const { token, body, headers, baseUrl = apiUrl, ...init } = options;
+  const response = await fetch(`${baseUrl}${path}`, {
     ...init,
     headers: {
       Accept: 'application/json',
@@ -105,6 +107,17 @@ assert.equal(result.body.tier, 'anon');
 assert.equal(result.body.isAnonymous, true);
 assert.equal(result.body.profile, null);
 
+for (const endpoint of ['/api/auth/session', '/api/user/info']) {
+  result = await request(endpoint, { token: userAToken });
+  expectStatus(result, 200, endpoint);
+  assert.equal(result.body.userInfo.id, userAId);
+  assert.equal(result.body.userInfo.isAnonymous, false);
+  if (endpoint === '/api/auth/session') {
+    assert.equal(result.body.authenticated, true);
+    assert.equal(result.body.isAnonymous, false);
+  }
+}
+
 console.log('Verifying request-scoped profile RLS through Nest...');
 
 // PATCH /api/user/profile returns { profile, userInfo }, not a flat profiles row.
@@ -181,11 +194,19 @@ result = await request('/api/user/settings', {
 expectStatus(result, 200, 'write agent settings in one request');
 assert.equal(result.body.settings.theme, 'dark');
 assert.deepEqual(result.body.settings.effective.chat.skills, [skill]);
-const edits = await Promise.all(
-  [{ language: 'en' }, { theme: 'light' }].map((body) =>
-    request('/api/user/settings', { method: 'PATCH', token: userAToken, body }),
-  ),
-);
+const edits = await Promise.all([
+  request('/api/user/settings', {
+    method: 'PATCH',
+    token: userAToken,
+    body: { language: 'en' },
+  }),
+  request('/api/user/settings', {
+    baseUrl: peerUrl,
+    method: 'PATCH',
+    token: userAToken,
+    body: { theme: 'light' },
+  }),
+]);
 for (const edit of edits) expectStatus(edit, 200, 'concurrent settings patches');
 result = await request('/api/user/me', { token: userAToken });
 assert.equal(result.body.settings.language, 'en');
@@ -193,6 +214,9 @@ assert.equal(result.body.settings.theme, 'light');
 assert.equal(result.body.settings.chat.defaultPrompt, 'prompt');
 assert.deepEqual(result.body.settings.chat.skills, [skill]);
 assert.deepEqual(result.body.profile.preferences, { theme: 'dark' });
+const peer = await request('/api/user/me', { token: userAToken, baseUrl: peerUrl });
+expectStatus(peer, 200, 'peer settings after concurrent writes');
+assert.deepEqual(peer.body.settings, result.body.settings);
 result = await request('/api/user/settings', {
   method: 'PATCH',
   token: userAToken,
@@ -262,19 +286,34 @@ const turn = {
   assistantMessageId: randomUUID(),
   content: 'Verify a durable turn',
 };
-for (const attempt of ['initial send', 'idempotent replay']) {
-  const sent = await request(`/api/chats/${chatA.id}/messages/stream`, {
-    method: 'POST',
-    token: userAToken,
-    body: turn,
-    signal: AbortSignal.timeout(30_000),
-  });
-  expectStatus(sent, 201, attempt);
-  assert.match(sent.response.headers.get('content-type'), /^text\/event-stream/);
-  const events = sent.body
+function streamEvents(result) {
+  expectStatus(result, 201, 'chat stream');
+  assert.match(result.response.headers.get('content-type'), /^text\/event-stream/);
+  return result.body
     .split('\n')
     .filter((line) => line.startsWith('data: '))
     .map((line) => JSON.parse(line.slice(6)));
+}
+
+const invalidParent = await request(`/api/chats/${chatA.id}/messages/stream`, {
+  method: 'POST',
+  token: userAToken,
+  body: { ...turn, runId: randomUUID(), parentMessageId: randomUUID() },
+  signal: AbortSignal.timeout(30_000),
+});
+const rejected = streamEvents(invalidParent);
+assert.deepEqual(rejected.map((event) => event.type), ['error']);
+assert.equal(rejected[0].code, 'CHAT_PARENT_NOT_FOUND');
+
+for (const baseUrl of [apiUrl, peerUrl]) {
+  const sent = await request(`/api/chats/${chatA.id}/messages/stream`, {
+    method: 'POST',
+    token: userAToken,
+    baseUrl,
+    body: turn,
+    signal: AbortSignal.timeout(30_000),
+  });
+  const events = streamEvents(sent);
   assert.equal(
     events.some((event) => event.type === 'error'),
     false,
@@ -292,7 +331,7 @@ assert.deepEqual(result.body.messages.map((message) => message.role).sort(), [
   'assistant',
   'user',
 ]);
-console.log('Verified stream completion, idempotent replay and persisted history.');
+console.log('Verified invalid parent rejection, stream completion, cross-instance replay and history.');
 
 result = await request(`/api/chats/${chatA.id}`, { token: userBToken });
 expectStatus(result, 404, 'B cannot load A chat');
