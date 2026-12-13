@@ -115,21 +115,12 @@ export class ChatService {
         (await this.resolveParentMessage(request, id, dto.parentMessageId))
       : priorMessages.at(-1) || null;
 
-    const { message: userMessage, reused: userMessageReused } =
-      await this.ensureUserMessage(request, id, userId, dto, parentMessage);
-
-    const { run, created: runCreated } = await this.repository.createRun(request, {
-      id: dto.runId,
-      chatId: id,
-      userId,
-      userMessageId: userMessage.id,
-      metadata: {
-        clientMessageId: dto.clientMessageId || null,
-        assistantMessageId: dto.assistantMessageId || null,
-      },
-    });
-
-    this.assertRunMatchesRequest(run, id, userId, userMessage.id);
+    const {
+      message: userMessage,
+      reused: userMessageReused,
+      run,
+      created: runCreated,
+    } = await this.repository.beginRun(request, id, dto, parentMessage?.id ?? null);
     if (!userMessageReused) waitUntil(this.safeTouch(request, id));
 
     let assistantText = '';
@@ -230,49 +221,12 @@ export class ChatService {
       }
 
       const parts = this.assistantParts(reasoning, assistantText, sources);
-      const { message: assistant, reused } = await this.repository.createMessage(request, {
-        chatId: id,
-        userId,
-        role: 'assistant',
-        parts,
-        clientMessageId: dto.assistantMessageId,
-        parentMessageId: userMessage.id,
-        metadata: {
-          provider,
-          model,
-          usage: {
-            promptTokens,
-            completionTokens,
-            totalTokens,
-          },
-          runId: run.id,
-        },
+      const assistantId = await this.repository.completeRun(request, run.id, parts, {
+        provider,
+        model,
+        usage: { promptTokens, completionTokens, totalTokens },
+        timingsMs: { modelStart, firstReasoning, firstText },
       });
-
-      if (reused) {
-        throw new ConflictException({
-          code: 'CHAT_MESSAGE_IDEMPOTENCY_CONFLICT',
-          message: 'assistantMessageId is already bound to a message.',
-        });
-      }
-
-      // This write is the authoritative terminal state. Nothing auxiliary below
-      // is allowed to turn a completed durable run back into a product failure.
-      await this.repository.updateRun(request, run.id, {
-        status: 'complete',
-        assistantMessageId: assistant.id,
-        errorMessage: null,
-        completedAt: new Date().toISOString(),
-        metadata: {
-          provider,
-          model,
-          usage: { promptTokens, completionTokens, totalTokens },
-          timingsMs: { modelStart, firstReasoning, firstText },
-          clientMessageId: dto.clientMessageId || null,
-          assistantMessageId: dto.assistantMessageId || null,
-        },
-      });
-
       completed = true;
       mark('chat.persisted');
       // The durable run is complete. Log storage must not delay the final frame.
@@ -290,9 +244,8 @@ export class ChatService {
       yield {
         type: 'persisted' as const,
         chatId: id,
-        messageId: assistant.id,
-        clientMessageId:
-          assistant.client_message_id || dto.assistantMessageId || undefined,
+        messageId: assistantId,
+        clientMessageId: dto.assistantMessageId?.trim(),
         runId: run.id,
       };
       yield { type: 'done' as const, runId: run.id, status: 'complete' as const };
@@ -303,53 +256,17 @@ export class ChatService {
     } finally {
       if (runCreated && !completed) {
         try {
-          await this.repository.updateRun(request, run.id, {
-            status: failure === undefined ? 'cancelled' : 'error',
-            errorMessage: failure ?? 'Request cancelled.',
-            completedAt: new Date().toISOString(),
-          });
+          await this.repository.stopRun(
+            request,
+            run.id,
+            failure === undefined ? 'cancelled' : 'error',
+            failure ?? 'Request cancelled.',
+          );
         } catch {
           appLogger.error({ event: 'chat.run.finish.failed', requestId, runId: run.id });
         }
       }
     }
-  }
-
-  private async ensureUserMessage(
-    request: Request,
-    chatId: string,
-    userId: string,
-    dto: CreateChatMessageDto,
-    parentMessage: ChatMessageRecord | null,
-  ): Promise<{ message: ChatMessageRecord; reused: boolean }> {
-    const result = await this.repository.createMessage(request, {
-      chatId,
-      userId,
-      role: 'user',
-      parts: [{ type: 'text', text: dto.content }],
-      clientMessageId: dto.clientMessageId,
-      parentMessageId: parentMessage?.id ?? null,
-    });
-    if (!result.reused) return result;
-
-    // Validate the row that won the unique insert, including concurrent sends.
-    const existing = result.message;
-    if (existing.role !== 'user' || textFromParts(existing.parts) !== dto.content.trim()) {
-      throw new ConflictException({
-        code: 'CHAT_MESSAGE_IDEMPOTENCY_CONFLICT',
-        message: 'clientMessageId is already bound to different message content.',
-      });
-    }
-    if (
-      dto.parentMessageId !== undefined &&
-      existing.parent_message_id !== (parentMessage?.id ?? null)
-    ) {
-      throw new ConflictException({
-        code: 'CHAT_MESSAGE_PARENT_CONFLICT',
-        message: 'clientMessageId is already bound to a different parent message.',
-      });
-    }
-    return result;
   }
 
   private parentFromRecent(
@@ -381,24 +298,6 @@ export class ChatService {
       });
     }
     return parent;
-  }
-
-  private assertRunMatchesRequest(
-    run: ChatRunRecord,
-    chatId: string,
-    userId: string,
-    userMessageId: string,
-  ) {
-    if (
-      run.chat_id !== chatId ||
-      run.user_id !== userId ||
-      run.user_message_id !== userMessageId
-    ) {
-      throw new ConflictException({
-        code: 'CHAT_RUN_IDEMPOTENCY_CONFLICT',
-        message: 'runId is already bound to another chat or user message.',
-      });
-    }
   }
 
   private async *replayExistingRun(request: Request, run: ChatRunRecord) {

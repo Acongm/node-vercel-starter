@@ -26,3 +26,8 @@ for (const [id, model, expected] of [
   }
   console.log(id, trace.map(({ event, durationMs }) => [event, durationMs]));
 }
+
+const failedWrites = events.filter(entry => entry.event === 'chat.run.finish.failed');
+assert.equal(failedWrites.length, 1);
+assert.equal(failedWrites[0].requestId, 'l5-terminal-down');
+assert.ok(failedWrites[0].runId);
