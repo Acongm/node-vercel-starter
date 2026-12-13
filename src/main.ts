@@ -16,6 +16,7 @@ async function bootstrap() {
   await app.listen(config.port);
   appLogger.info({
     event: 'app.start',
+    runtime: 'node',
     appName: config.appName,
     port: config.port,
   });

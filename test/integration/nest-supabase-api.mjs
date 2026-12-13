@@ -94,7 +94,9 @@ console.log('Verifying SupabaseAuthGuard at the HTTP boundary...');
 let result = await request('/api/user/me');
 expectStatus(result, 401, 'missing bearer token');
 
-result = await request('/api/user/me', { token: 'not-a-real-jwt' });
+result = await request('/api/user/me?probe=l5-query-marker', {
+  token: 'not-a-real-jwt', headers: { cookie: 'probe=l5-cookie-marker' },
+});
 expectStatus(result, 401, 'invalid bearer token');
 
 result = await request('/api/user/me', { token: userAToken });
@@ -348,6 +350,7 @@ assert.equal(moduleEvents.at(-1).type, 'done');
 const invalidParent = await request(`/api/chats/${chatA.id}/messages/stream`, {
   method: 'POST',
   token: userAToken,
+  headers: { 'x-request-id': 'l5-invalid' },
   body: { ...turn, runId: randomUUID(), parentMessageId: randomUUID() },
   signal: AbortSignal.timeout(30_000),
 });
@@ -360,6 +363,7 @@ for (const baseUrl of [apiUrl, peerUrl]) {
     method: 'POST',
     token: userAToken,
     baseUrl,
+    headers: { 'x-request-id': baseUrl === apiUrl ? 'l5-flash' : 'l5-replay' },
     body: turn,
     signal: AbortSignal.timeout(30_000),
   });
@@ -367,6 +371,7 @@ for (const baseUrl of [apiUrl, peerUrl]) {
   assert.ok(!events.some((event) => event.type === 'thinking'));
   if (baseUrl === apiUrl) {
     const meta = events.find((event) => event.type === 'meta');
+    assert.equal(meta.requestId, 'l5-flash');
     assert.equal(meta.model, turn.model);
     assert.equal(meta.enableThinking, false);
   }
@@ -392,6 +397,7 @@ assert.equal(firstAnswer.metadata.model, turn.model);
 const followUp = await request(`/api/chats/${chatA.id}/messages/stream`, {
   method: 'POST',
   token: userAToken,
+  headers: { 'x-request-id': 'l5-pro' },
   body: {
     runId: randomUUID(),
     parentMessageId: firstAnswer.id,
@@ -402,6 +408,7 @@ const followUp = await request(`/api/chats/${chatA.id}/messages/stream`, {
 });
 const pro = streamEvents(followUp);
 const meta = pro.find((event) => event.type === 'meta');
+assert.equal(meta.requestId, 'l5-pro');
 assert.equal(meta.model, 'deepseek-v4-pro');
 assert.equal(meta.enableThinking, true);
 assert.ok(pro.some((event) => event.type === 'thinking' && event.content));

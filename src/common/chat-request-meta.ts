@@ -1,4 +1,4 @@
-import { Request } from 'express';
+import type { RequestWithId } from './request-id.middleware';
 
 export interface ChatRequestMeta {
   clientId?: string;
@@ -9,12 +9,12 @@ export interface ChatRequestMeta {
   userAgent?: string;
 }
 
-export function extractChatRequestMeta(req: Request): ChatRequestMeta {
+export function extractChatRequestMeta(req: RequestWithId): ChatRequestMeta {
   return {
     clientId: req.header('x-client-id')?.trim() || undefined,
     callSource: req.header('x-call-source')?.trim() || 'unknown',
     conversationId: req.header('x-conversation-id')?.trim() || undefined,
-    requestId: req.header('x-request-id') || undefined,
+    requestId: req.requestId,
     origin: req.header('origin') || undefined,
     userAgent: req.header('user-agent') || undefined,
   };
