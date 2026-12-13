@@ -301,6 +301,18 @@ const unsupported = await request(`/api/chats/${chatA.id}/messages/stream`, {
 });
 expectStatus(unsupported, 400, 'reject unsupported model');
 
+const moduleChat = await request('/api/ai/v1/chat/stream', {
+  method: 'POST',
+  token: userAToken,
+  headers: { 'x-call-source': 'chat-site:doc-chat' },
+  body: { model: 'deepseek-v4-pro', prompt: 'Review this module' },
+  signal: AbortSignal.timeout(30_000),
+});
+const moduleEvents = streamEvents(moduleChat);
+assert.equal(moduleEvents[0].model, 'deepseek-v4-pro');
+assert.ok(moduleEvents.some((event) => event.type === 'thinking' && event.content));
+assert.equal(moduleEvents.at(-1).type, 'done');
+
 const invalidParent = await request(`/api/chats/${chatA.id}/messages/stream`, {
   method: 'POST',
   token: userAToken,

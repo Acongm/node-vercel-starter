@@ -62,11 +62,10 @@ function resolveMaxTokens(input: AiChatInput, config: AiProviderRuntimeConfig): 
   return Math.min(Math.max(1, Math.floor(requested)), ceiling);
 }
 
-function thinkingPayload(enableThinking?: boolean) {
-  return {
-    thinking: { type: enableThinking ? 'enabled' : 'disabled' },
-    enable_thinking: Boolean(enableThinking),
-  };
+function thinkingPayload(model: string, enableThinking?: boolean) {
+  const thinking = { type: enableThinking ? 'enabled' : 'disabled' };
+  if (model.startsWith('deepseek-')) return { thinking };
+  return { thinking, enable_thinking: Boolean(enableThinking) };
 }
 
 function streamText(value: unknown): string {
@@ -81,11 +80,12 @@ export class OpenAiCompatibleClient implements AiClient {
       throw new Error('AI_API_KEY is required for AI_PROVIDER=openai or custom.');
     }
 
+    const model = input.model ?? this.config.model;
     const json = (await this.createChatCompletion({
-      model: this.config.model,
+      model,
       messages: messagesFor(input),
       max_tokens: resolveMaxTokens(input, this.config),
-      ...thinkingPayload(input.enableThinking),
+      ...thinkingPayload(model, input.enableThinking),
     })) as {
       choices?: Array<{
         message?: {
@@ -109,7 +109,7 @@ export class OpenAiCompatibleClient implements AiClient {
 
     return {
       provider: this.config.provider,
-      model: this.config.model,
+      model,
       message: streamText(message?.content),
       thinking,
       usage: json.usage
@@ -141,9 +141,7 @@ export class OpenAiCompatibleClient implements AiClient {
         stream: true,
         stream_options: { include_usage: true },
         max_tokens: resolveMaxTokens(input, this.config),
-        ...(model.startsWith('deepseek-')
-          ? { thinking: { type: input.enableThinking ? 'enabled' : 'disabled' } }
-          : thinkingPayload(input.enableThinking)),
+        ...thinkingPayload(model, input.enableThinking),
       }),
       signal: input.signal,
     });
