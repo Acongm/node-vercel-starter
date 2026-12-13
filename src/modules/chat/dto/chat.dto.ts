@@ -89,6 +89,8 @@ export class UpdateChatDto {
   metadata?: Record<string, unknown>;
 }
 
+const CHAT_MODELS = ['deepseek-flash', 'deepseek-v4-pro'] as const;
+
 export class CreateChatMessageDto {
   @IsString()
   @Length(1, 12000)
@@ -127,6 +129,11 @@ export class CreateChatMessageDto {
   @IsOptional()
   @IsBoolean()
   enableWebSearch?: boolean;
+
+  /** 仅作用于本次会话请求，不修改账号或服务端默认模型。 */
+  @IsOptional()
+  @IsIn(CHAT_MODELS)
+  model?: (typeof CHAT_MODELS)[number];
 
   @IsOptional()
   @IsBoolean()

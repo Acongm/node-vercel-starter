@@ -41,6 +41,7 @@ export class MockAiClient implements AiClient {
     }
 
     const result = await this.chat(input);
+    yield { type: 'meta', provider: result.provider, model: input.model ?? result.model };
     if (input.enableThinking && result.thinking) {
       yield { type: 'thinking', content: result.thinking };
     }

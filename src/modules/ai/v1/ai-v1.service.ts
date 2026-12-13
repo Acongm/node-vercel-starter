@@ -123,6 +123,7 @@ export class AiV1Service {
     dto: ChatV1Dto,
     options: {
       signal?: AbortSignal;
+      model?: string;
       principal?: AuthPrincipal;
       settings?: ChatSettingsInjection;
       requestId?: string;
@@ -130,22 +131,8 @@ export class AiV1Service {
   ): AsyncGenerator<AiV1StreamEvent> {
     const prepared = this.withResolvedFlags(dto);
     const { messages, sources } = await this.prepare(prepared, options.settings);
-    const ai =
-      this.appConfig.ai.provider === 'mock'
-        ? this.appConfig.ai
-        : this.runtimeConfig
-          ? await this.runtimeConfig.getAiConfig()
-          : this.appConfig.ai;
-    yield {
-      type: 'meta',
-      provider: ai.provider,
-      model: ai.provider === 'mock' ? 'mock-local' : ai.model,
-      conversationId: prepared.conversationId,
-      enableThinking: Boolean(prepared.enableThinking),
-      requestId: options.requestId,
-    };
-    if (sources.length) yield { type: 'sources', sources };
-    yield* this.aiClient.streamChat({
+    const stream = this.aiClient.streamChat({
+      model: options.model,
       messages,
       context: prepared.context,
       enableWebSearch: prepared.enableWebSearch,
@@ -153,6 +140,19 @@ export class AiV1Service {
       maxTokens: dto.maxTokens,
       signal: options.signal,
     });
+    for await (const event of stream) {
+      if (event.type === 'meta') {
+        yield {
+          ...event,
+          conversationId: prepared.conversationId,
+          enableThinking: prepared.enableThinking,
+          requestId: options.requestId,
+        };
+        if (sources.length) yield { type: 'sources', sources };
+      } else {
+        yield event;
+      }
+    }
   }
 
   async enforceRateLimit(
@@ -198,7 +198,7 @@ export class AiV1Service {
     return {
       ...dto,
       enableWebSearch: resolveEnableWebSearch(dto.enableWebSearch, prompt),
-      enableThinking: true,
+      enableThinking: dto.enableThinking ?? true,
     };
   }
 
@@ -227,11 +227,11 @@ export class AiV1Service {
     dto: ChatV1Dto,
     messages: ChatMessage[],
   ): Promise<Awaited<ReturnType<typeof searchWithTavily>>> {
-    if (this.appConfig.ai.provider === 'mock') {
+    if (!dto.enableWebSearch || this.appConfig.ai.provider === 'mock') {
       return { sources: [] };
     }
-    const apiKey = await this.resolveWebSearchApiKey(Boolean(dto.enableWebSearch));
-    if (!dto.enableWebSearch || !apiKey) {
+    const apiKey = await this.resolveWebSearchApiKey();
+    if (!apiKey) {
       return { sources: [] };
     }
     const query = [...messages]
@@ -241,16 +241,12 @@ export class AiV1Service {
     return query ? searchWithTavily(query, apiKey) : { sources: [] };
   }
 
-  private async resolveWebSearchApiKey(
-    requested: boolean,
-  ): Promise<string | undefined> {
+  private async resolveWebSearchApiKey(): Promise<string | undefined> {
     const envKey = this.appConfig.ai.webSearchApiKey?.trim();
     if (!this.runtimeConfig) {
       return envKey;
     }
-    const key = await this.runtimeConfig.getWebSearchApiKey(
-      requested ? { force: true } : undefined,
-    );
-    return key || (requested ? envKey : undefined);
+    const key = await this.runtimeConfig.getWebSearchApiKey({ force: true });
+    return key || envKey;
   }
 }

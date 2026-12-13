@@ -183,6 +183,7 @@ export class ChatService {
 
     try {
       for await (const event of this.aiV1Service.stream(chatDto, {
+        model: dto.model,
         signal,
         principal,
         settings,
@@ -541,7 +542,7 @@ export class ChatService {
     return {
       messages: history,
       historyMode: 'long',
-      enableThinking: true,
+      enableThinking: dto.model ? dto.model === 'deepseek-v4-pro' : dto.enableThinking,
       enableWebSearch: resolveEnableWebSearch(dto.enableWebSearch, dto.content),
       maxTokens: dto.maxTokens,
       conversationId: chat.id,

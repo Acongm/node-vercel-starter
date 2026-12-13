@@ -25,6 +25,7 @@ export interface ChatSource {
 }
 
 export interface AiChatInput {
+  model?: string;
   prompt?: string;
   messages?: ChatMessage[];
   context?: ChatContext;
@@ -48,6 +49,7 @@ export interface AiChatResult {
 }
 
 export type AiStreamEvent =
+  | { type: 'meta'; provider: string; model: string }
   | { type: 'thinking'; content: string }
   | { type: 'delta'; content: string }
   | {
