@@ -7,22 +7,32 @@ import {
   normalizePageLimit,
 } from './chat-pagination';
 import { CHAT_MODEL_CONTEXT_LIMIT } from './chat.limits';
-import { CreateChatDto, UpdateChatDto } from './dto/chat.dto';
+import { ChatContractError } from './chat.errors';
+import { CreateChatDto, CreateChatMessageDto, UpdateChatDto } from './dto/chat.dto';
 import {
   ChatMessagePart,
   ChatMessageRecord,
   ChatRecord,
-  ChatRole,
   ChatRunRecord,
-  ChatRunStatus,
 } from './chat.types';
 
 const CHAT_SELECT =
   'id, user_id, title, page_path, module_key, metadata, created_at, updated_at';
 const MESSAGE_SELECT =
   'id, chat_id, user_id, client_message_id, parent_message_id, role, parts, metadata, created_at';
-const RUN_SELECT =
-  'id, chat_id, user_id, user_message_id, assistant_message_id, status, error_message, metadata, started_at, completed_at, updated_at';
+type StartedTurn = {
+  message: ChatMessageRecord;
+  reused: boolean;
+  run: ChatRunRecord;
+  created: boolean;
+};
+
+function throwRunError(error: { code: string; message: string; details: string }): never {
+  if (error.code === 'PT409' || error.code === 'PT400') {
+    throw new ChatContractError(error.message, error.details);
+  }
+  throw new Error('Failed to persist chat run.', { cause: error });
+}
 
 function looksLikeUuid(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
@@ -311,158 +321,57 @@ export class ChatRepository {
     return (data as ChatMessageRecord | null) || null;
   }
 
-  async createMessage(
+  async beginRun(
     request: Request,
-    input: {
-      chatId: string;
-      userId: string;
-      role: ChatRole;
-      parts: ChatMessagePart[];
-      metadata?: Record<string, unknown>;
-      clientMessageId?: string;
-      parentMessageId?: string | null;
-    },
-  ): Promise<{ message: ChatMessageRecord; reused: boolean }> {
-    const client = this.supabaseClients.create(request);
-    const clientMessageId = input.clientMessageId?.trim() || undefined;
-    const row = {
-      chat_id: input.chatId,
-      user_id: input.userId,
-      role: input.role,
-      parts: input.parts,
-      metadata: input.metadata || {},
-      ...(clientMessageId ? { client_message_id: clientMessageId } : {}),
-      ...(input.parentMessageId !== undefined
-        ? { parent_message_id: input.parentMessageId }
-        : {}),
-    };
-
-    if (clientMessageId) {
-      const { data, error } = await client
-        .from('messages')
-        .upsert(row, {
-          onConflict: 'chat_id,client_message_id',
-          ignoreDuplicates: true,
-        })
-        .select(MESSAGE_SELECT)
-        .maybeSingle();
-
-      if (error) throw new Error(`Failed to create chat message: ${error.message}`);
-      if (data) return { message: data as ChatMessageRecord, reused: false };
-
-      const existing = await this.findMessageByClientId(
-        request,
-        input.chatId,
-        clientMessageId,
-      );
-      if (existing) return { message: existing, reused: true };
-      throw new Error('Failed to create chat message: idempotent row was not visible.');
+    chatId: string,
+    dto: CreateChatMessageDto,
+    parentId: string | null,
+  ): Promise<StartedTurn> {
+    const { data, error } = await this.supabaseClients.create(request)
+      .rpc('begin_chat_run', {
+        p_chat_id: chatId,
+        p_run_id: dto.runId ?? null,
+        p_client_id: dto.clientMessageId?.trim() ?? null,
+        p_assistant_id: dto.assistantMessageId?.trim() ?? null,
+        p_content: dto.content,
+        p_parent_id: parentId,
+        p_explicit_parent: dto.parentMessageId !== undefined,
+      })
+      .overrideTypes<StartedTurn, { merge: false }>();
+    if (error) throwRunError(error);
+    if (!data || !('run' in data) || !data.run?.id || !data.message?.id) {
+      throw new Error('Chat run was not created.');
     }
-
-    const { data, error } = await client
-      .from('messages')
-      .insert(row)
-      .select(MESSAGE_SELECT)
-      .single();
-
-    if (error) throw new Error(`Failed to create chat message: ${error.message}`);
-    return { message: data as ChatMessageRecord, reused: false };
+    return data;
   }
 
-  async getRun(request: Request, runId: string): Promise<ChatRunRecord | null> {
-    const client = this.supabaseClients.create(request);
-    const { data, error } = await client
-      .from('chat_runs')
-      .select(RUN_SELECT)
-      .eq('id', runId)
-      .maybeSingle();
-
-    if (error) throw new Error(`Failed to load chat run: ${error.message}`);
-    return (data as ChatRunRecord | null) || null;
-  }
-
-  async createRun(
-    request: Request,
-    input: {
-      id?: string;
-      chatId: string;
-      userId: string;
-      userMessageId: string;
-      metadata?: Record<string, unknown>;
-    },
-  ): Promise<{ run: ChatRunRecord; created: boolean }> {
-    const client = this.supabaseClients.create(request);
-    const row = {
-      ...(input.id ? { id: input.id } : {}),
-      chat_id: input.chatId,
-      user_id: input.userId,
-      user_message_id: input.userMessageId,
-      status: 'running' as const,
-      metadata: input.metadata || {},
-    };
-
-    if (input.id) {
-      const { data, error } = await client
-        .from('chat_runs')
-        .upsert(row, { onConflict: 'id', ignoreDuplicates: true })
-        .select(RUN_SELECT)
-        .maybeSingle();
-
-      if (error) throw new Error(`Failed to create chat run: ${error.message}`);
-      if (data) return { run: data as ChatRunRecord, created: true };
-
-      const existing = await this.getRun(request, input.id);
-      if (existing) return { run: existing, created: false };
-      throw new Error('Failed to create chat run: idempotent row was not visible.');
-    }
-
-    const { data, error } = await client
-      .from('chat_runs')
-      .insert(row)
-      .select(RUN_SELECT)
-      .single();
-
-    if (error) throw new Error(`Failed to create chat run: ${error.message}`);
-    return { run: data as ChatRunRecord, created: true };
-  }
-
-  async updateRun(
+  async completeRun(
     request: Request,
     runId: string,
-    patch: {
-      status?: ChatRunStatus;
-      assistantMessageId?: string | null;
-      errorMessage?: string | null;
-      metadata?: Record<string, unknown>;
-      completedAt?: string | null;
-    },
-  ): Promise<ChatRunRecord> {
-    const client = this.supabaseClients.create(request);
-    const row = {
-      ...(patch.status !== undefined ? { status: patch.status } : {}),
-      ...(patch.assistantMessageId !== undefined
-        ? { assistant_message_id: patch.assistantMessageId }
-        : {}),
-      ...(patch.errorMessage !== undefined
-        ? { error_message: patch.errorMessage }
-        : {}),
-      ...(patch.metadata !== undefined ? { metadata: patch.metadata } : {}),
-      ...(patch.completedAt !== undefined
-        ? { completed_at: patch.completedAt }
-        : {}),
-    };
+    parts: ChatMessagePart[],
+    metadata: Record<string, unknown>,
+  ): Promise<string> {
+    const { data, error } = await this.supabaseClients.create(request)
+      .rpc('complete_chat_run', { p_run_id: runId, p_parts: parts, p_metadata: metadata });
+    if (error) throwRunError(error);
+    if (typeof data !== 'string' || !data) throw new Error('Missing assistant message ID.');
+    return data;
+  }
 
-    const { data, error } = await client
+  async stopRun(
+    request: Request,
+    runId: string,
+    status: 'cancelled' | 'error',
+    reason: string,
+  ): Promise<void> {
+    const { error } = await this.supabaseClients.create(request)
       .from('chat_runs')
-      .update(row)
+      .update({ status, error_message: reason, completed_at: new Date().toISOString() })
       .eq('id', runId)
       .eq('status', 'running')
-      .select(RUN_SELECT)
-      .maybeSingle();
-
-    if (error) throw new Error(`Failed to update chat run: ${error.message}`);
-    if (!data) throw new NotFoundException('Chat run not found.');
-    return data as ChatRunRecord;
+      .select('id')
+      .single();
+    if (error) throwRunError(error);
   }
 
   async touch(request: Request, chatId: string): Promise<void> {

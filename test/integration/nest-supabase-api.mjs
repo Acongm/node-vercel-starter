@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { setTimeout } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
@@ -562,6 +563,14 @@ const sendToA = async (baseUrl, body) => streamEvents(
     method: 'POST', token: userAToken, baseUrl, body, signal: AbortSignal.timeout(30_000),
   }),
 );
+// A run conflict must roll back the competing user message as well.
+const differentMessage = { ...turn, clientMessageId: randomUUID(), content: 'Run collision' };
+const runConflict = await sendToA(peerUrl, differentMessage);
+assert.deepEqual(runConflict.map(event => event.code), ['CHAT_RUN_IDEMPOTENCY_CONFLICT']);
+const afterConflict = await request('/api/chats/' + chatA.id, { token: userAToken });
+assert.equal(afterConflict.body.messages.length, 4);
+assert.ok(!afterConflict.body.messages.some(m => m.client_message_id === differentMessage.clientMessageId));
+
 const conflictingId = randomUUID();
 const contenders = [apiUrl, peerUrl].map((baseUrl, index) => ({
   baseUrl,
@@ -588,6 +597,46 @@ const unique = result.body.messages.filter(message => message.client_message_id 
 assert.equal(unique.length, 1);
 assert.equal(unique[0].parts[0].text, contenders[winner].body.content);
 console.log('Verified concurrent message identity, parent and assistant collisions across instances.');
+
+if (process.env.L5_STREAM_TEST === '1') {
+  // Inject a failure *after* the assistant INSERT, only in the disposable CLI database.
+  const localSql = (sql) => execFileSync('docker', [
+    'exec', '-i', 'supabase_db_node-vercel-starter-local',
+    'psql', '-X', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1',
+  ], { input: sql });
+  for (const persistent of [false, true]) {
+    const body = {
+      ...turn, runId: randomUUID(), clientMessageId: randomUUID(), assistantMessageId: randomUUID(),
+    };
+    const blocked = persistent ? "status <> 'running'" : "status = 'complete'";
+    localSql(`alter table public.chat_runs add constraint l5_block_completion
+      check (not (id = '${body.runId}' and ${blocked})) not valid;`);
+    try {
+      const failure = streamEvents(await request('/api/chats/' + chatA.id + '/messages/stream', {
+        method: 'POST', token: userAToken, body,
+        headers: { 'x-request-id': persistent ? 'l5-terminal-down' : 'l5-complete-down' },
+      }));
+      assert.ok(failure.some(e => e.type === 'delta'));
+      assert.equal(failure.at(-1).code, 'CHAT_STREAM_FAILED');
+      assert.ok(!failure.some(e => e.type === 'done' || e.type === 'persisted'));
+      const run = await permanentClient.from('chat_runs').select('status,assistant_message_id,completed_at')
+        .eq('id', body.runId).single();
+      failWith(run.error, 'read failed turn');
+      assert.equal(run.data.status, persistent ? 'running' : 'error');
+      assert.equal(run.data.assistant_message_id, null);
+      assert.equal(Boolean(run.data.completed_at), !persistent);
+      const replay = await sendToA(peerUrl, body);
+      assert.equal(replay.at(-1).code, persistent ? 'CHAT_RUN_IN_PROGRESS' : 'CHAT_RUN_TERMINAL');
+      const restored = await request('/api/chats/' + chatA.id, { token: userAToken });
+      expectStatus(restored, 200, 'restore after unavailable completion');
+      assert.equal(restored.body.messages.filter(m => m.client_message_id === body.clientMessageId).length, 1);
+      assert.ok(!restored.body.messages.some(m => m.client_message_id === body.assistantMessageId));
+    } finally {
+      localSql('alter table public.chat_runs drop constraint l5_block_completion;');
+    }
+  }
+  console.log('Verified atomic rollback on conflicting run IDs and failed terminal writes.');
+}
 
 result = await request(`/api/chats/${chatA.id}`, { token: userBToken });
 expectStatus(result, 404, 'B cannot load A chat');
