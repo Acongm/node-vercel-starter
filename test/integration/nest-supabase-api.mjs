@@ -51,7 +51,9 @@ function expectStatus(result, expected, context) {
   assert.equal(
     result.response.status,
     expected,
-    `${context}: expected ${expected}, got ${result.response.status}: ${JSON.stringify(result.body)}`,
+    `${context}: expected ${expected}, got ${result.response.status}: ${JSON.stringify(
+      result.body,
+    )}`,
   );
 }
 
@@ -69,7 +71,8 @@ failWith(permanentError, 'permanent user signUp');
 assert.ok(permanent.session?.access_token);
 assert.ok(permanent.user?.id);
 
-const { data: anonymous, error: anonymousError } = await anonymousClient.auth.signInAnonymously();
+const { data: anonymous, error: anonymousError } =
+  await anonymousClient.auth.signInAnonymously();
 failWith(anonymousError, 'anonymous user signInAnonymously');
 assert.ok(anonymous.session?.access_token);
 assert.ok(anonymous.user?.id);
@@ -147,6 +150,60 @@ result = await request('/api/user/me', { token: userBToken });
 expectStatus(result, 200, 'anonymous B profile reload');
 assert.equal(result.body.profile.display_name, 'Nest Anonymous B');
 
+// Two distinct service clients contend on the same UTC allowance.
+const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+assert.ok(serviceKey);
+const workers = Array.from({ length: 2 }, () =>
+  createClient(supabaseUrl, serviceKey, { auth: authOptions }),
+);
+const quota = { p_actor_hash: randomUUID().replaceAll('-', '').repeat(2), p_limit: 3 };
+const forbidden = await permanentClient.rpc('consume_chat_quota', quota);
+assert.equal(forbidden.error?.code, '42501');
+const attempts = await Promise.all(
+  Array.from({ length: 8 }, async (_, index) => {
+    const { data, error } = await workers[index % workers.length].rpc(
+      'consume_chat_quota',
+      quota,
+    );
+    failWith(error, 'atomic quota');
+    return data;
+  }),
+);
+assert.deepEqual(attempts.filter((value) => value !== null).sort(), [1, 2, 3]);
+assert.equal(attempts.filter((value) => value === null).length, 5);
+
+const skill = { id: 'review', name: 'review', content: 'check changes', enabled: true };
+result = await request('/api/user/settings', {
+  method: 'PATCH',
+  token: userAToken,
+  body: { skills: [skill], defaultPrompt: 'prompt' },
+});
+expectStatus(result, 200, 'write agent settings in one request');
+assert.equal(result.body.settings.theme, 'dark');
+assert.deepEqual(result.body.settings.effective.chat.skills, [skill]);
+const edits = await Promise.all(
+  [{ language: 'en' }, { theme: 'light' }].map((body) =>
+    request('/api/user/settings', { method: 'PATCH', token: userAToken, body }),
+  ),
+);
+for (const edit of edits) expectStatus(edit, 200, 'concurrent settings patches');
+result = await request('/api/user/me', { token: userAToken });
+assert.equal(result.body.settings.language, 'en');
+assert.equal(result.body.settings.theme, 'light');
+assert.equal(result.body.settings.chat.defaultPrompt, 'prompt');
+assert.deepEqual(result.body.settings.chat.skills, [skill]);
+assert.deepEqual(result.body.profile.preferences, { theme: 'dark' });
+result = await request('/api/user/settings', {
+  method: 'PATCH',
+  token: userAToken,
+  body: { skills: null, defaultPrompt: null },
+});
+expectStatus(result, 200, 'clear chat overrides');
+assert.equal(result.body.settings.effective.chat.defaultPrompt, '');
+assert.deepEqual(result.body.settings.effective.chat.skills, []);
+assert.equal(result.body.settings.language, 'en');
+console.log('Verified atomic Chat settings and shared quota under concurrent requests.');
+
 console.log('Verifying Chat CRUD, cursor DTOs and cross-user isolation through Nest...');
 
 const createdA = [];
@@ -193,7 +250,10 @@ assert.deepEqual(
 
 result = await request('/api/chats', { token: userBToken });
 expectStatus(result, 200, 'anonymous B chat list');
-assert.deepEqual(result.body.chats.map((chat) => chat.id), [chatB.id]);
+assert.deepEqual(
+  result.body.chats.map((chat) => chat.id),
+  [chatB.id],
+);
 
 const chatA = createdA[0];
 const turn = {
@@ -204,22 +264,34 @@ const turn = {
 };
 for (const attempt of ['initial send', 'idempotent replay']) {
   const sent = await request(`/api/chats/${chatA.id}/messages/stream`, {
-    method: 'POST', token: userAToken, body: turn, signal: AbortSignal.timeout(30_000),
+    method: 'POST',
+    token: userAToken,
+    body: turn,
+    signal: AbortSignal.timeout(30_000),
   });
   expectStatus(sent, 201, attempt);
   assert.match(sent.response.headers.get('content-type'), /^text\/event-stream/);
-  const events = sent.body.split('\n').filter(line => line.startsWith('data: '))
-    .map(line => JSON.parse(line.slice(6)));
-  assert.equal(events.some(event => event.type === 'error'), false, JSON.stringify(events));
-  assert.ok(events.some(event => event.type === 'delta' && event.content));
-  assert.ok(events.some(event => event.type === 'persisted' && event.runId === turn.runId));
+  const events = sent.body
+    .split('\n')
+    .filter((line) => line.startsWith('data: '))
+    .map((line) => JSON.parse(line.slice(6)));
+  assert.equal(
+    events.some((event) => event.type === 'error'),
+    false,
+    JSON.stringify(events),
+  );
+  assert.ok(events.some((event) => event.type === 'delta' && event.content));
+  assert.ok(events.some((event) => event.type === 'persisted' && event.runId === turn.runId));
   assert.equal(events.at(-1).type, 'done');
   assert.equal(events.at(-1).status, 'complete');
 }
 result = await request(`/api/chats/${chatA.id}`, { token: userAToken });
 expectStatus(result, 200, 'restore after replay');
 assert.equal(result.body.messages.length, 2);
-assert.deepEqual(result.body.messages.map(message => message.role).sort(), ['assistant', 'user']);
+assert.deepEqual(result.body.messages.map((message) => message.role).sort(), [
+  'assistant',
+  'user',
+]);
 console.log('Verified stream completion, idempotent replay and persisted history.');
 
 result = await request(`/api/chats/${chatA.id}`, { token: userBToken });
@@ -271,4 +343,6 @@ result = await request(`/api/chats/${chatB.id}`, { token: userBToken });
 expectStatus(result, 200, 'B chat remains after A delete');
 assert.equal(result.body.chat.id, chatB.id);
 
-console.log('Nest Guard + Auth getUser + request-scoped Supabase client + RLS integration passed.');
+console.log(
+  'Nest Guard + Supabase getClaims + request-scoped Supabase client + RLS integration passed.',
+);

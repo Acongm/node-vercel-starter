@@ -5,7 +5,6 @@ import {
   resolveSettingsDocument,
   settingsPolicyFromModel,
   type AgentSkill,
-  type SettingsPatch,
 } from './user-settings';
 
 export type ProfileRow = {
@@ -102,48 +101,4 @@ export function resolveUserSettings(
     chat: document.effective.chat,
     preferences: { ...prefs, ...document.preferences },
   };
-}
-
-export function mergeSettingsPreferences(
-  current: Record<string, unknown> | null | undefined,
-  patch: SettingsPatch & { preferences?: Record<string, unknown> },
-): Record<string, unknown> {
-  const base =
-    current && typeof current === 'object' && !Array.isArray(current)
-      ? { ...current }
-      : {};
-
-  if (patch.preferences) {
-    Object.assign(base, patch.preferences);
-  }
-  if (patch.language !== undefined) {
-    base.language = patch.language;
-  }
-  if (patch.theme !== undefined) {
-    base.theme = patch.theme;
-  }
-
-  const chat =
-    base.chat && typeof base.chat === 'object' && !Array.isArray(base.chat)
-      ? { ...(base.chat as Record<string, unknown>) }
-      : {};
-  if (patch.defaultModel !== undefined) {
-    chat.defaultModel = patch.defaultModel;
-  }
-  if (patch.defaultPrompt === null) {
-    delete chat.defaultPrompt;
-  } else if (patch.defaultPrompt !== undefined) {
-    chat.defaultPrompt = patch.defaultPrompt;
-  }
-  if (patch.skills === null) {
-    delete chat.skills;
-  } else if (patch.skills !== undefined) {
-    chat.skills = patch.skills;
-  }
-  if (Object.keys(chat).length) {
-    base.chat = chat;
-  } else {
-    delete base.chat;
-  }
-  return base;
 }

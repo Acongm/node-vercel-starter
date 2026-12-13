@@ -163,7 +163,7 @@ export class AiV1Service {
     const meta = extractChatRequestMeta(req);
     const limit = getChatLimitPerDay(this.siteConfig, verified.tier);
     const serviceCaller = req.resolvedCaller;
-    const decision = this.rateLimit.consume({
+    const decision = await this.rateLimit.consume({
       tier: verified.tier,
       userId: verified.userId,
       clientId: meta.clientId,

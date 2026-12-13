@@ -1,3 +1,4 @@
+import { AdminInsightsModule } from '../admin-insights/admin-insights.module';
 import { Module } from '@nestjs/common';
 import { DynamicAiClient } from '../../adapters/ai/dynamic-ai.client';
 import { AI_CLIENT } from '../../common/tokens';
@@ -12,7 +13,7 @@ import { AiV1Controller } from './v1/ai-v1.controller';
 import { AiV1Service } from './v1/ai-v1.service';
 
 @Module({
-  imports: [ChatLogsModule, AuthModule],
+  imports: [ChatLogsModule, AuthModule, AdminInsightsModule],
   controllers: [AiController, OpenAiCompatibleController, AiV1Controller],
   providers: [
     AiService,
