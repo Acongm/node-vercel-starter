@@ -69,7 +69,20 @@ export class ChatV1ContextDto {
   contentHash?: string;
 }
 
-export class ChatV1Dto {
+const CHAT_MODELS = ['deepseek-flash', 'deepseek-v4-pro'] as const;
+
+export class ChatModelSelectionDto {
+  /** 仅作用于本次会话请求，不修改账号或服务端默认模型。 */
+  @IsOptional()
+  @IsIn(CHAT_MODELS)
+  model?: (typeof CHAT_MODELS)[number];
+
+  @IsOptional()
+  @IsBoolean()
+  enableThinking?: boolean;
+}
+
+export class ChatV1Dto extends ChatModelSelectionDto {
   @IsOptional()
   @IsString()
   @Length(1, 12000)
@@ -90,11 +103,6 @@ export class ChatV1Dto {
   @IsOptional()
   @IsBoolean()
   enableWebSearch?: boolean;
-
-  /** Emit model reasoning/thinking stream events when the provider supports it. */
-  @IsOptional()
-  @IsBoolean()
-  enableThinking?: boolean;
 
   /** Completion max tokens (1–8192). */
   @IsOptional()

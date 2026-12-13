@@ -18,7 +18,7 @@ export class MockAiClient implements AiClient {
 
     return {
       provider: 'mock',
-      model: 'mock-local',
+      model: input.model ?? 'mock-local',
       message: prompt ? `Mock response: ${prompt}` : 'Mock response ready.',
       thinking: input.enableThinking
         ? 'Mock thinking: outline key points first.'
@@ -41,7 +41,7 @@ export class MockAiClient implements AiClient {
     }
 
     const result = await this.chat(input);
-    yield { type: 'meta', provider: result.provider, model: input.model ?? result.model };
+    yield { type: 'meta', provider: result.provider, model: result.model };
     if (input.enableThinking && result.thinking) {
       yield { type: 'thinking', content: result.thinking };
     }

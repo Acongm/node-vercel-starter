@@ -86,6 +86,7 @@ export class AiV1Service {
     const prepared = this.withResolvedFlags(dto);
     const { messages, sources } = await this.prepare(prepared);
     const result = await this.aiClient.chat({
+      model: prepared.model,
       messages,
       context: prepared.context,
       enableWebSearch: prepared.enableWebSearch,
@@ -123,7 +124,6 @@ export class AiV1Service {
     dto: ChatV1Dto,
     options: {
       signal?: AbortSignal;
-      model?: string;
       principal?: AuthPrincipal;
       settings?: ChatSettingsInjection;
       requestId?: string;
@@ -132,7 +132,7 @@ export class AiV1Service {
     const prepared = this.withResolvedFlags(dto);
     const { messages, sources } = await this.prepare(prepared, options.settings);
     const stream = this.aiClient.streamChat({
-      model: options.model,
+      model: prepared.model,
       messages,
       context: prepared.context,
       enableWebSearch: prepared.enableWebSearch,
@@ -198,7 +198,7 @@ export class AiV1Service {
     return {
       ...dto,
       enableWebSearch: resolveEnableWebSearch(dto.enableWebSearch, prompt),
-      enableThinking: dto.enableThinking ?? true,
+      enableThinking: dto.model ? dto.model === 'deepseek-v4-pro' : dto.enableThinking ?? true,
     };
   }
 

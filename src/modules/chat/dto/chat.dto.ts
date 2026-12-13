@@ -14,7 +14,7 @@ import {
   ValidateIf,
   ValidateNested,
 } from 'class-validator';
-import { ChatV1ContextDto } from '../../ai/v1/chat-v1.dto';
+import { ChatModelSelectionDto, ChatV1ContextDto } from '../../ai/v1/chat-v1.dto';
 
 export class ChatPageQueryDto {
   @IsOptional()
@@ -89,9 +89,7 @@ export class UpdateChatDto {
   metadata?: Record<string, unknown>;
 }
 
-const CHAT_MODELS = ['deepseek-flash', 'deepseek-v4-pro'] as const;
-
-export class CreateChatMessageDto {
+export class CreateChatMessageDto extends ChatModelSelectionDto {
   @IsString()
   @Length(1, 12000)
   @Matches(/\S/, { message: 'content must contain non-whitespace characters' })
@@ -129,15 +127,6 @@ export class CreateChatMessageDto {
   @IsOptional()
   @IsBoolean()
   enableWebSearch?: boolean;
-
-  /** 仅作用于本次会话请求，不修改账号或服务端默认模型。 */
-  @IsOptional()
-  @IsIn(CHAT_MODELS)
-  model?: (typeof CHAT_MODELS)[number];
-
-  @IsOptional()
-  @IsBoolean()
-  enableThinking?: boolean;
 
   @IsOptional()
   @Type(() => Number)
