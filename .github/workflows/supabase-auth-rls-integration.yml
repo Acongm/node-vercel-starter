@@ -75,6 +75,9 @@ jobs:
           done
           node test/integration/nest-supabase-api.mjs
 
+      - name: Restore the disposable stack to an empty database and compare
+        run: bash scripts/verify-local-restore.sh
+
       - name: Stop local Supabase stack
         if: always()
         run: supabase stop --no-backup || true
