@@ -8,7 +8,7 @@ umask 077
 export PGUSER=supabase_admin
 unset PGHOST PGHOSTADDR PGSERVICE
 export PGDATABASE=postgres
-scratch="restore_drill_$"
+scratch="restore_drill_$$"
 work=$(mktemp -d)
 trap 'rm -f "$work/app.dump"; rmdir "$work"' EXIT
 
