@@ -63,6 +63,7 @@ jobs:
           FILE_MODE: memory
           AUTH_MODE: none
           AI_PROVIDER: mock
+          SITE_LIMIT_ANON_CHAT_PER_DAY: 1
         run: |
           trap 'kill $(jobs -pr) 2>/dev/null || true' EXIT
           for port in 3100 3101; do

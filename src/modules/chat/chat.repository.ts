@@ -456,6 +456,7 @@ export class ChatRepository {
       .from('chat_runs')
       .update(row)
       .eq('id', runId)
+      .eq('status', 'running')
       .select(RUN_SELECT)
       .maybeSingle();
 

@@ -101,7 +101,6 @@ export class ChatService {
   ) {
     const userId = this.requireUserId(principal);
     const startedAt = Date.now();
-    await this.aiV1Service.enforceRateLimit(request, principal);
 
     const [chat, priorMessages, settings] = await Promise.all([
       this.repository.get(request, id),
@@ -132,31 +131,6 @@ export class ChatService {
     this.assertRunMatchesRequest(run, id, userId, userMessage.id);
     if (!userMessageReused) void this.safeTouch(request, id);
 
-    yield {
-      type: 'user-persisted' as const,
-      chatId: id,
-      messageId: userMessage.id,
-      clientMessageId: userMessage.client_message_id || dto.clientMessageId || undefined,
-      runId: run.id,
-      reused: userMessageReused,
-    };
-
-    if (!runCreated) {
-      yield* this.replayExistingRun(request, run);
-      return;
-    }
-
-    const branchMessages = selectMessageBranch(
-      await this.mergeModelContextWithLineage(
-        request,
-        id,
-        this.withCurrentMessage(priorMessages, userMessage),
-        userMessage,
-      ),
-      userMessage.id,
-    );
-    const chatDto = this.toChatDto(chat, branchMessages, dto);
-
     let assistantText = '';
     let reasoning = '';
     let provider = '';
@@ -181,7 +155,40 @@ export class ChatService {
       });
     };
 
+    // A consumer may return at any yield, including user-persisted.
+    let completed = false;
+    let failure: string | undefined;
     try {
+      yield {
+        type: 'user-persisted' as const,
+        chatId: id,
+        messageId: userMessage.id,
+        clientMessageId: userMessage.client_message_id || dto.clientMessageId || undefined,
+        runId: run.id,
+        reused: userMessageReused,
+      };
+
+      if (!runCreated) {
+        yield* this.replayExistingRun(request, run);
+        return;
+      }
+
+      signal?.throwIfAborted();
+      const branchMessages = selectMessageBranch(
+        await this.mergeModelContextWithLineage(
+          request,
+          id,
+          this.withCurrentMessage(priorMessages, userMessage),
+          userMessage,
+        ),
+        userMessage.id,
+      );
+      const chatDto = this.toChatDto(chat, branchMessages, dto);
+
+      // Only the insert winner can start a new generation and consume quota.
+      signal?.throwIfAborted();
+      await this.aiV1Service.enforceRateLimit(request, principal);
+      signal?.throwIfAborted();
       for await (const event of this.aiV1Service.stream(chatDto, {
         signal,
         principal,
@@ -209,10 +216,7 @@ export class ChatService {
         yield event;
       }
 
-      if (signal?.aborted) {
-        await this.finishRun(request, run.id, 'cancelled', undefined, 'Request cancelled.');
-        return;
-      }
+      signal?.throwIfAborted();
 
       if (!streamDone) {
         throw new ChatContractError(
@@ -264,6 +268,7 @@ export class ChatService {
         },
       });
 
+      completed = true;
       await this.safeTouch(request, id);
       await this.safeMaybeSetTitle(request, chat.id, chat.title, dto.content);
       await this.safeTelemetry(request, {
@@ -289,21 +294,21 @@ export class ChatService {
       };
       yield { type: 'done' as const, runId: run.id, status: 'complete' as const };
     } catch (error) {
-      const cancelled = signal?.aborted || this.isAbortError(error);
-      try {
-        await this.finishRun(
-          request,
-          run.id,
-          cancelled ? 'cancelled' : 'error',
-          undefined,
-          cancelled ? 'Request cancelled.' : this.errorMessage(error),
-        );
-      } catch {
-        appLogger.error({ event: 'chat.run.finish.failed', runId: run.id });
-      }
-
-      if (cancelled) return;
+      if (signal?.aborted || this.isAbortError(error)) return;
+      failure = this.errorMessage(error);
       throw error;
+    } finally {
+      if (runCreated && !completed) {
+        try {
+          await this.repository.updateRun(request, run.id, {
+            status: failure === undefined ? 'cancelled' : 'error',
+            errorMessage: failure ?? 'Request cancelled.',
+            completedAt: new Date().toISOString(),
+          });
+        } catch {
+          appLogger.error({ event: 'chat.run.finish.failed', requestId, runId: run.id });
+        }
+      }
     }
   }
 
@@ -554,21 +559,6 @@ export class ChatService {
         title: dto.context?.title || chat.title || '通用对话',
       },
     };
-  }
-
-  private async finishRun(
-    request: Request,
-    runId: string,
-    status: 'cancelled' | 'error',
-    assistantMessageId?: string,
-    errorMessage?: string,
-  ) {
-    await this.repository.updateRun(request, runId, {
-      status,
-      assistantMessageId,
-      errorMessage: errorMessage || null,
-      completedAt: new Date().toISOString(),
-    });
   }
 
   private async safeTouch(request: Request, chatId: string) {
