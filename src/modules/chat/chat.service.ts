@@ -226,7 +226,7 @@ export class ChatService {
       }
 
       const parts = this.assistantParts(reasoning, assistantText, sources);
-      const assistant = await this.repository.createMessage(request, {
+      const { message: assistant, reused } = await this.repository.createMessage(request, {
         chatId: id,
         userId,
         role: 'assistant',
@@ -244,6 +244,13 @@ export class ChatService {
           runId: run.id,
         },
       });
+
+      if (reused) {
+        throw new ConflictException({
+          code: 'CHAT_MESSAGE_IDEMPOTENCY_CONFLICT',
+          message: 'assistantMessageId is already bound to a message.',
+        });
+      }
 
       // This write is the authoritative terminal state. Nothing auxiliary below
       // is allowed to turn a completed durable run back into a product failure.
@@ -310,42 +317,34 @@ export class ChatService {
     dto: CreateChatMessageDto,
     parentMessage: ChatMessageRecord | null,
   ): Promise<{ message: ChatMessageRecord; reused: boolean }> {
-    const clientMessageId = dto.clientMessageId?.trim();
-    if (clientMessageId) {
-      const existing = await this.repository.findMessageByClientId(
-        request,
-        chatId,
-        clientMessageId,
-      );
-      if (existing) {
-        if (existing.role !== 'user' || textFromParts(existing.parts) !== dto.content.trim()) {
-          throw new ConflictException({
-            code: 'CHAT_MESSAGE_IDEMPOTENCY_CONFLICT',
-            message: 'clientMessageId is already bound to different message content.',
-          });
-        }
-        if (
-          dto.parentMessageId !== undefined &&
-          existing.parent_message_id !== parentMessage?.id
-        ) {
-          throw new ConflictException({
-            code: 'CHAT_MESSAGE_PARENT_CONFLICT',
-            message: 'clientMessageId is already bound to a different parent message.',
-          });
-        }
-        return { message: existing, reused: true };
-      }
-    }
-
-    const message = await this.repository.createMessage(request, {
+    const result = await this.repository.createMessage(request, {
       chatId,
       userId,
       role: 'user',
       parts: [{ type: 'text', text: dto.content }],
-      clientMessageId,
-      parentMessageId: parentMessage?.id || null,
+      clientMessageId: dto.clientMessageId,
+      parentMessageId: parentMessage?.id ?? null,
     });
-    return { message, reused: false };
+    if (!result.reused) return result;
+
+    // Validate the row that won the unique insert, including concurrent sends.
+    const existing = result.message;
+    if (existing.role !== 'user' || textFromParts(existing.parts) !== dto.content.trim()) {
+      throw new ConflictException({
+        code: 'CHAT_MESSAGE_IDEMPOTENCY_CONFLICT',
+        message: 'clientMessageId is already bound to different message content.',
+      });
+    }
+    if (
+      dto.parentMessageId !== undefined &&
+      existing.parent_message_id !== (parentMessage?.id ?? null)
+    ) {
+      throw new ConflictException({
+        code: 'CHAT_MESSAGE_PARENT_CONFLICT',
+        message: 'clientMessageId is already bound to a different parent message.',
+      });
+    }
+    return result;
   }
 
   private parentFromRecent(

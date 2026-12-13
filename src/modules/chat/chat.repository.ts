@@ -271,7 +271,7 @@ export class ChatRepository {
     return ((data || []) as ChatMessageRecord[]).reverse();
   }
 
-  async findMessageByClientId(
+  private async findMessageByClientId(
     request: Request,
     chatId: string,
     clientMessageId: string,
@@ -322,7 +322,7 @@ export class ChatRepository {
       clientMessageId?: string;
       parentMessageId?: string | null;
     },
-  ): Promise<ChatMessageRecord> {
+  ): Promise<{ message: ChatMessageRecord; reused: boolean }> {
     const client = this.supabaseClients.create(request);
     const clientMessageId = input.clientMessageId?.trim() || undefined;
     const row = {
@@ -348,14 +348,14 @@ export class ChatRepository {
         .maybeSingle();
 
       if (error) throw new Error(`Failed to create chat message: ${error.message}`);
-      if (data) return data as ChatMessageRecord;
+      if (data) return { message: data as ChatMessageRecord, reused: false };
 
       const existing = await this.findMessageByClientId(
         request,
         input.chatId,
         clientMessageId,
       );
-      if (existing) return existing;
+      if (existing) return { message: existing, reused: true };
       throw new Error('Failed to create chat message: idempotent row was not visible.');
     }
 
@@ -366,7 +366,7 @@ export class ChatRepository {
       .single();
 
     if (error) throw new Error(`Failed to create chat message: ${error.message}`);
-    return data as ChatMessageRecord;
+    return { message: data as ChatMessageRecord, reused: false };
   }
 
   async getRun(request: Request, runId: string): Promise<ChatRunRecord | null> {

@@ -28,11 +28,10 @@ export class AiCallerGuard implements CanActivate {
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<RequestWithCaller>();
     const principal = await this.jwtAuth.resolvePrincipal(request);
-    const serviceCallers = await this.runtimeConfig.getServiceCallers();
+    const { serviceCallers, allowedCallSources } = await this.runtimeConfig.getCallerPolicy();
     const caller = resolveCallerFromRequest(request, principal, serviceCallers);
     request.resolvedCaller = caller;
 
-    const allowedCallSources = await this.runtimeConfig.getAllowedCallSources();
     const decision = decideAiCallerAccess(caller, allowedCallSources);
     if (decision.ok) {
       return true;

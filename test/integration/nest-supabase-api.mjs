@@ -315,10 +315,12 @@ if (process.env.SITE_LIMIT_ANON_CHAT_PER_DAY === '1') {
   const invalid = await send(apiUrl, { ...guestTurn, parentMessageId: randomUUID() });
   assert.equal(invalid.at(-1).code, 'CHAT_PARENT_NOT_FOUND');
   const results = await Promise.all([send(apiUrl, guestTurn), send(peerUrl, guestTurn)]);
+  assert.deepEqual(results.map(events => events[0].reused).sort(), [false, true]);
   const endings = results.map(events => events.at(-1));
   assert.equal(endings.filter(e => e.type === 'done' && !e.replayed).length, 1);
   assert.ok(endings.every(e => e.type === 'done' || e.code === 'CHAT_RUN_IN_PROGRESS'));
   const replay = await send(peerUrl, guestTurn);
+  assert.equal(replay[0].reused, true);
   assert.equal(replay.at(-1).replayed, true);
   const denied = { ...guestTurn, runId: randomUUID(), clientMessageId: randomUUID(), assistantMessageId: randomUUID() };
   assert.equal((await send(apiUrl, denied)).at(-1).code, 'CHAT_RATE_LIMIT');
@@ -335,9 +337,16 @@ if (process.env.SITE_LIMIT_ANON_CHAT_PER_DAY === '1') {
 // A real HTTP boundary lets the client disconnect while the provider is still streaming.
 if (process.env.L5_STREAM_TEST === '1') {
   let truncate = false;
+  let staged = false;
+  let providerStream;
   const upstream = createServer((req, res) => {
     req.resume();
     res.writeHead(200, { 'content-type': 'text/event-stream' });
+    if (staged) {
+      providerStream = res;
+      res.write('data: {"choices":[{"delta":{"reasoning_content":"reasoning marker"}}]}\n\n');
+      return;
+    }
     res.write('data: {"choices":[{"delta":{"content":"partial marker"}}]}\n\n');
     if (truncate) res.end();
   });
@@ -388,6 +397,43 @@ if (process.env.L5_STREAM_TEST === '1') {
     expectStatus(detail, 200, 'restore interrupted chat');
     assert.deepEqual(detail.body.messages.map(row => row.role), ['user', 'user']);
     console.log('Verified real disconnect and truncated provider stream leave no false completion.');
+
+    // Send each next frame only after the client has observed the preceding one.
+    staged = true;
+    const response = await fetch('http://127.0.0.1:3102/api/chats/' + history + '/messages/stream', {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer ' + userAToken,
+        'content-type': 'application/json',
+        'x-request-id': 'l5-staged',
+      },
+      body: JSON.stringify({
+        runId: randomUUID(), content: 'stage this stream', model: 'deepseek-v4-pro',
+        clientMessageId: randomUUID(), assistantMessageId: randomUUID(),
+      }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    assert.equal(response.status, 201);
+    let transcript = '';
+    let sentText = false;
+    let ended = false;
+    for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+      transcript += chunk;
+      if (!sentText && transcript.includes('reasoning marker')) {
+        assert.match(transcript, /event: thinking/);
+        sentText = true;
+        providerStream.write('data: {"choices":[{"delta":{"content":"answer marker"}}]}\n\n');
+      }
+      if (!ended && transcript.includes('answer marker')) {
+        assert.match(transcript, /event: delta/);
+        assert.doesNotMatch(transcript, /event: (done|persisted)/);
+        ended = true;
+        providerStream.end('data: [DONE]\n\n');
+      }
+    }
+    assert.ok(ended);
+    assert.match(transcript, /event: persisted[\s\S]*event: done/);
+    console.log('Verified Pro reasoning and text are delivered before provider completion.');
   } finally {
     upstream.closeAllConnections();
     upstream.close();
@@ -398,6 +444,12 @@ const unsupported = await request(`/api/chats/${chatA.id}/messages/stream`, {
   method: 'POST', token: userAToken, body: { ...turn, model: 'unknown' },
 });
 expectStatus(unsupported, 400, 'reject unsupported model');
+
+const deniedSource = await request('/api/ai/v1/chat/stream', {
+  method: 'POST', token: userAToken, headers: { 'x-call-source': 'unlisted:doc-chat' },
+  body: { model: 'deepseek-v4-pro', prompt: 'Review this module' },
+});
+expectStatus(deniedSource, 403, 'reject unknown module call source');
 
 const moduleChat = await request('/api/ai/v1/chat/stream', {
   method: 'POST',
@@ -485,6 +537,39 @@ const proAnswer = replies.find((message) => message.metadata.model === 'deepseek
 assert.ok(proAnswer.parts.some((part) => part.type === 'reasoning' && part.text));
 assert.equal(replies.find((message) => message.id === firstAnswer.id).metadata.model, turn.model);
 console.log('Verified Flash, Pro reasoning, model isolation, cross-instance replay and history.');
+
+// Different runs must never silently share a client ID with different content.
+const sendToA = async (baseUrl, body) => streamEvents(
+  await request('/api/chats/' + chatA.id + '/messages/stream', {
+    method: 'POST', token: userAToken, baseUrl, body, signal: AbortSignal.timeout(30_000),
+  }),
+);
+const conflictingId = randomUUID();
+const contenders = [apiUrl, peerUrl].map((baseUrl, index) => ({
+  baseUrl,
+  body: {
+    clientMessageId: conflictingId, content: 'Concurrent turn ' + index,
+    runId: randomUUID(), assistantMessageId: randomUUID(), model: turn.model,
+  },
+}));
+const raced = await Promise.all(contenders.map(({ baseUrl, body }) => sendToA(baseUrl, body)));
+const winner = raced.findIndex(events => events.at(-1).type === 'done');
+assert.notEqual(winner, -1);
+assert.deepEqual(raced[1 - winner].map(event => event.code), ['CHAT_MESSAGE_IDEMPOTENCY_CONFLICT']);
+const wrongParent = await sendToA(peerUrl, { ...contenders[winner].body, parentMessageId: firstAnswer.id });
+assert.deepEqual(wrongParent.map(event => event.code), ['CHAT_MESSAGE_PARENT_CONFLICT']);
+const collision = await sendToA(apiUrl, {
+  ...contenders[winner].body, runId: randomUUID(), assistantMessageId: turn.assistantMessageId,
+});
+assert.equal(collision.at(-1).code, 'CHAT_MESSAGE_IDEMPOTENCY_CONFLICT');
+assert.ok(!collision.some(event => event.type === 'persisted' || event.type === 'done'));
+result = await request('/api/chats/' + chatA.id, { token: userAToken });
+expectStatus(result, 200, 'restore after conflicting sends');
+assert.equal(result.body.messages.length, 6);
+const unique = result.body.messages.filter(message => message.client_message_id === conflictingId);
+assert.equal(unique.length, 1);
+assert.equal(unique[0].parts[0].text, contenders[winner].body.content);
+console.log('Verified concurrent message identity, parent and assistant collisions across instances.');
 
 result = await request(`/api/chats/${chatA.id}`, { token: userBToken });
 expectStatus(result, 404, 'B cannot load A chat');
