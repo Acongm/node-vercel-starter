@@ -1,3 +1,5 @@
+import { createServer } from 'node:http';
+import { setTimeout } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { createClient } from '@supabase/supabase-js';
@@ -328,6 +330,68 @@ if (process.env.SITE_LIMIT_ANON_CHAT_PER_DAY === '1') {
   assert.equal(runs.find(r => r.id === denied.runId)?.status, 'error');
   assert.ok(runs.every(r => r.completed_at));
   console.log('Verified one generation, peer replay, quota and terminal states.');
+}
+
+// A real HTTP boundary lets the client disconnect while the provider is still streaming.
+if (process.env.L5_STREAM_TEST === '1') {
+  let truncate = false;
+  const upstream = createServer((req, res) => {
+    req.resume();
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.write('data: {"choices":[{"delta":{"content":"partial marker"}}]}\n\n');
+    if (truncate) res.end();
+  });
+  await new Promise(resolve => upstream.listen(3103, '127.0.0.1', resolve));
+  try {
+    const history = createdA[1].id;
+    for (const expected of ['cancelled', 'error']) {
+      truncate = expected === 'error';
+      const runId = randomUUID();
+      const response = await fetch('http://127.0.0.1:3102/api/chats/' + history + '/messages/stream', {
+        method: 'POST',
+        headers: {
+          authorization: 'Bearer ' + userAToken,
+          'content-type': 'application/json',
+          'x-request-id': 'l5-' + expected,
+        },
+        body: JSON.stringify({
+          runId, content: 'interrupt this stream', model: 'deepseek-flash',
+          clientMessageId: randomUUID(), assistantMessageId: randomUUID(),
+        }),
+        signal: AbortSignal.timeout(20_000),
+      });
+      assert.equal(response.status, 201);
+      let transcript = '';
+      for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+        transcript += chunk;
+        if (!truncate && transcript.includes('partial marker')) break;
+      }
+      assert.match(transcript, /partial marker/);
+      assert.doesNotMatch(transcript, /event: (done|persisted)/);
+      if (truncate) assert.match(transcript, /event: error/);
+      // Disconnect cleanup can finish after the browser has released the reader.
+      const deadline = Date.now() + 5000;
+      let run;
+      do {
+        const { data, error } = await permanentClient.from('chat_runs')
+          .select('status,completed_at,assistant_message_id').eq('id', runId).single();
+        failWith(error, 'load interrupted run');
+        run = data;
+        if (run.status !== 'running') break;
+        await setTimeout(50);
+      } while (Date.now() < deadline);
+      assert.equal(run.status, expected);
+      assert.ok(run.completed_at);
+      assert.equal(run.assistant_message_id, null);
+    }
+    const detail = await request('/api/chats/' + history, { token: userAToken });
+    expectStatus(detail, 200, 'restore interrupted chat');
+    assert.deepEqual(detail.body.messages.map(row => row.role), ['user', 'user']);
+    console.log('Verified real disconnect and truncated provider stream leave no false completion.');
+  } finally {
+    upstream.closeAllConnections();
+    upstream.close();
+  }
 }
 
 const unsupported = await request(`/api/chats/${chatA.id}/messages/stream`, {

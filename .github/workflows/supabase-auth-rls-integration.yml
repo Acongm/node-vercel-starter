@@ -69,11 +69,13 @@ jobs:
           for port in 3100 3101; do
             PORT="$port" node dist/src/main.js > "$RUNNER_TEMP/nest-$port.log" 2>&1 &
           done
-          for port in 3100 3101; do
+          PORT=3102 AI_PROVIDER=custom AI_BASE_URL=http://127.0.0.1:3103 AI_API_KEY=local-only \
+            node dist/src/main.js > "$RUNNER_TEMP/nest-3102.log" 2>&1 &
+          for port in 3100 3101 3102; do
             status=$(curl -s -o /dev/null -w '%{http_code}' --retry 15 --retry-delay 1 --retry-connrefused "http://127.0.0.1:$port/api/user/me")
             test "$status" = 401
           done
-          node test/integration/nest-supabase-api.mjs
+          L5_STREAM_TEST=1 node test/integration/nest-supabase-api.mjs
           cat "$RUNNER_TEMP"/nest-*.log > "$RUNNER_TEMP/requests.log"
           node test/integration/check-chat-events.mjs "$RUNNER_TEMP/requests.log"
 
