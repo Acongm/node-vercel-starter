@@ -5,6 +5,9 @@
   "license": "MIT",
   "private": false,
   "scripts": {
+    "api:generate": "node -r ts-node/register/transpile-only scripts/openapi/generate.cjs",
+    "api:check": "npm run api:generate -- --check",
+    "test:contract": "node test/integration/api-contract.mjs",
     "build": "tsc -p tsconfig.build.json",
     "build:admin": "node scripts/build-admin.mjs",
     "build:all": "npm run build && npm run build:admin",

@@ -33,6 +33,11 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Verify OpenAPI snapshot and Nest HTTP contracts
+        run: |
+          npm run api:check
+          npm run test:contract
+
       - name: Check isolated Vercel handler login configurations
         run: |
           for mode in missing placeholder configured; do
