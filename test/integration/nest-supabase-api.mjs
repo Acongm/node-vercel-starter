@@ -128,6 +128,7 @@ for (const endpoint of ['/api/auth/session', '/api/user/info']) {
 }
 
 console.log('Verifying request-scoped profile RLS through Nest...');
+const oldPreferences = { theme: 'dark', chat: { defaultModel: 'deepseek-flash' } };
 
 // PATCH /api/user/profile returns { profile, userInfo }, not a flat profiles row.
 function expectProfilePatch(result, { id, displayName, preferences }) {
@@ -144,13 +145,13 @@ function expectProfilePatch(result, { id, displayName, preferences }) {
 result = await request('/api/user/profile', {
   method: 'PATCH',
   token: userAToken,
-  body: { displayName: 'Nest User A', preferences: { theme: 'dark' } },
+  body: { displayName: 'Nest User A', preferences: oldPreferences },
 });
 expectStatus(result, 200, 'user A profile patch');
 expectProfilePatch(result, {
   id: userAId,
   displayName: 'Nest User A',
-  preferences: { theme: 'dark' },
+  preferences: oldPreferences,
 });
 
 result = await request('/api/user/profile', {
@@ -202,6 +203,7 @@ result = await request('/api/user/settings', {
 });
 expectStatus(result, 200, 'write agent settings in one request');
 assert.equal(result.body.settings.theme, 'dark');
+assert.equal(result.body.settings.overrides.chat.defaultModel, 'deepseek-flash');
 assert.deepEqual(result.body.settings.effective.chat.skills, [skill]);
 const edits = await Promise.all([
   request('/api/user/settings', {
@@ -222,16 +224,18 @@ assert.equal(result.body.settings.language, 'en');
 assert.equal(result.body.settings.theme, 'light');
 assert.equal(result.body.settings.chat.defaultPrompt, 'prompt');
 assert.deepEqual(result.body.settings.chat.skills, [skill]);
-assert.deepEqual(result.body.profile.preferences, { theme: 'dark' });
+assert.deepEqual(result.body.profile.preferences, oldPreferences);
 const peer = await request('/api/user/me', { token: userAToken, baseUrl: peerUrl });
 expectStatus(peer, 200, 'peer settings after concurrent writes');
 assert.deepEqual(peer.body.settings, result.body.settings);
 result = await request('/api/user/settings', {
   method: 'PATCH',
   token: userAToken,
-  body: { skills: null, defaultPrompt: null },
+  body: { skills: null, defaultPrompt: null, defaultModel: null },
 });
 expectStatus(result, 200, 'clear chat overrides');
+assert.equal(result.body.settings.overrides.chat.defaultModel, undefined);
+assert.equal(result.body.settings.effective.chat.defaultModel, result.body.settings.defaults.chat.defaultModel);
 assert.equal(result.body.settings.effective.chat.defaultPrompt, '');
 assert.deepEqual(result.body.settings.effective.chat.skills, []);
 assert.equal(result.body.settings.language, 'en');
@@ -718,6 +722,58 @@ assert.deepEqual(result.body.messages.map(message => message.id), beforeUpgrade)
 result = await request('/api/chats/' + chatB.id, { token: userAToken });
 expectStatus(result, 404, 'other account cannot read upgraded thread');
 console.log('Verified a single identity, profile, skills and message IDs across re-login.');
+
+// An account default survives a new login. A turn override never rewrites it.
+const patchSettings = (body) => request('/api/user/settings', {
+  ...upgraded, method: 'PATCH', body,
+});
+result = await patchSettings({ defaultModel: 'unsupported' });
+expectStatus(result, 400, 'unsupported account model');
+result = await patchSettings({ defaultModel: 'deepseek-v4-pro', defaultPrompt: 'keep me' });
+expectStatus(result, 200, 'set Pro as account default');
+assert.ok(result.body.settings.allowedModels.includes('deepseek-flash'));
+assert.equal(result.body.settings.overrides.chat.defaultModel, 'deepseek-v4-pro');
+assert.deepEqual(result.body.settings.effective.chat.skills, [skill]);
+failWith((await anonymousClient.auth.signOut()).error, 'logout after saving settings');
+const relogin = await anonymousClient.auth.signInWithPassword({ email: upgradeEmail, password });
+failWith(relogin.error, 'login after saving settings');
+upgraded.token = relogin.data.session.access_token;
+result = await request('/api/auth/session', upgraded);
+expectStatus(result, 200, 'restored profile in session');
+assert.equal(result.body.user.name, 'Nest Anonymous B');
+assert.equal(result.body.userInfo.displayName, 'Nest Anonymous B');
+result = await request('/api/user/me', upgraded);
+assert.equal(result.body.settings.overrides.chat.defaultModel, 'deepseek-v4-pro');
+assert.equal(result.body.settings.chat.defaultModel, 'deepseek-v4-pro');
+const platformModel = result.body.settings.defaults.chat.defaultModel;
+result = await request('/api/user/settings', { token: userAToken });
+assert.equal(result.body.effective.chat.defaultModel, platformModel);
+const modelTurn = async (selection, expected, thinking) => {
+  const events = streamEvents(await request(`/api/chats/${chatB.id}/messages/stream`, {
+    method: 'POST', token: upgraded.token,
+    body: { runId: randomUUID(), content: 'Check selected model', ...selection },
+    signal: AbortSignal.timeout(30_000),
+  }));
+  const meta = events.find(event => event.type === 'meta');
+  assert.equal(meta?.model, expected);
+  assert.equal(meta.enableThinking, thinking);
+  assert.equal(events.at(-1).status, 'complete');
+};
+await modelTurn({}, 'deepseek-v4-pro', true);
+await modelTurn({ model: 'deepseek-flash' }, 'deepseek-flash', false);
+await modelTurn({}, 'deepseek-v4-pro', true);
+result = await patchSettings({ defaultModel: null });
+expectStatus(result, 200, 'restore platform model');
+assert.equal(result.body.settings.overrides.chat.defaultModel, undefined);
+assert.equal(result.body.settings.effective.chat.defaultModel, platformModel);
+assert.equal(result.body.settings.effective.chat.defaultPrompt, 'keep me');
+assert.deepEqual(result.body.settings.effective.chat.skills, [skill]);
+await modelTurn({}, platformModel, platformModel === 'deepseek-v4-pro');
+result = await patchSettings({ skills: [] });
+expectStatus(result, 200, 'explicit empty skill list');
+assert.deepEqual(result.body.settings.overrides.chat.skills, []);
+assert.equal(result.body.settings.effective.chat.defaultPrompt, 'keep me');
+console.log('Verified persisted profile, account model, single-turn override, reset and isolation.');
 
 console.log(
   'Nest Guard + Supabase getClaims + request-scoped Supabase client + RLS integration passed.',

@@ -28,10 +28,11 @@ export class UpdateUserSettingsDto {
   @IsIn(['system', 'light', 'dark'])
   theme?: 'system' | 'light' | 'dark';
 
-  @ValidateIf((_, value) => value !== undefined)
+  /** 省略时不修改，null 清除个人选择并恢复跟随平台。 */
+  @ValidateIf((_, value) => value !== undefined && value !== null)
   @IsString()
   @Length(1, 80)
-  defaultModel?: string;
+  defaultModel?: string | null;
 
   @ValidateIf((_, value) => value !== undefined && value !== null)
   @IsString()

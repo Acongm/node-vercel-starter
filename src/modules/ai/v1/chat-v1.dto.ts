@@ -1,3 +1,4 @@
+import { CHAT_MODELS } from '../../../common/chat-models';
 import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
@@ -68,8 +69,6 @@ export class ChatV1ContextDto {
   @Length(1, 80)
   contentHash?: string;
 }
-
-const CHAT_MODELS = ['deepseek-flash', 'deepseek-v4-pro'] as const;
 
 export class ChatModelSelectionDto {
   /** 仅作用于本次会话请求，不修改账号或服务端默认模型。 */

@@ -135,7 +135,7 @@ export class ChatService {
     const trace = { requestId, chatId: id, runId: run.id };
     const mark = (event: string) => {
       const durationMs = Date.now() - startedAt;
-      appLogger.info({ event, ...trace, model: model || dto.model, durationMs });
+      appLogger.info({ event, ...trace, model: model || (dto.model ?? settings?.defaultModel), durationMs });
       return durationMs;
     };
 

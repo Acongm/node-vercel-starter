@@ -129,10 +129,12 @@ export class AiV1Service {
       requestId?: string;
     } = {},
   ): AsyncGenerator<AiV1StreamEvent> {
-    const prepared = this.withResolvedFlags(dto);
+    // __CUSTOM__TAG__ 仅持久会话带入已校验的账号设置，显式单轮选择始终优先。
+    const model = dto.model ?? options.settings?.defaultModel;
+    const prepared = this.withResolvedFlags(dto, model);
     const { messages, sources } = await this.prepare(prepared, options.settings);
     const stream = this.aiClient.streamChat({
-      model: prepared.model,
+      model,
       messages,
       context: prepared.context,
       enableWebSearch: prepared.enableWebSearch,
@@ -189,16 +191,19 @@ export class AiV1Service {
     return verified;
   }
 
-  private withResolvedFlags(dto: ChatV1Dto): ChatV1Dto {
+  private withResolvedFlags(dto: ChatV1Dto, model: string | undefined = dto.model): ChatV1Dto {
     const prompt =
       dto.prompt ||
       [...(dto.messages ?? [])]
         .reverse()
         .find((message) => message.role === 'user')?.content;
+    let enableThinking = dto.enableThinking ?? true;
+    if (model === 'deepseek-v4-pro') enableThinking = true;
+    if (model === 'deepseek-flash' || model === 'deepseek-v4-flash') enableThinking = false;
     return {
       ...dto,
       enableWebSearch: resolveEnableWebSearch(dto.enableWebSearch, prompt),
-      enableThinking: dto.model ? dto.model === 'deepseek-v4-pro' : dto.enableThinking ?? true,
+      enableThinking,
     };
   }
 

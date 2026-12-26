@@ -13,7 +13,7 @@ import { SupabaseRequestClientService } from '../auth/supabase-request-client.se
 import { PlatformRuntimeConfigService } from '../platform-config/platform-runtime-config.service';
 import { UpdateUserProfileDto } from './dto/update-user-profile.dto';
 import { UpdateUserSettingsDto } from './dto/update-user-settings.dto';
-import { ProfileRow, resolveUserInfo, resolveUserSettings } from './user-info';
+import { ProfileRow, resolveUserInfo } from './user-info';
 import {
   assertSettingsPatch,
   overridesFromSettingsRow,
@@ -42,7 +42,9 @@ export type UserMeResponse = {
   /** UI-ready identity for auth state display (nav / avatar / menu). */
   userInfo: ReturnType<typeof resolveUserInfo>;
   /** Typed settings view from user_settings, falling back to preferences. */
-  settings: ReturnType<typeof resolveUserSettings>;
+  settings: Pick<UserSettingsDocument,
+    'language' | 'theme' | 'preferences' | 'overrides' | 'defaults' | 'allowedModels'
+  > & { chat: UserSettingsDocument['effective']['chat'] };
 };
 
 @Injectable()
@@ -108,10 +110,16 @@ export class UserService {
     // Only the first write imports legacy settings. Further patches omit untouched columns.
     const legacy = existing ? {} : readSettingsOverrides(profile?.preferences);
     const prefs = readSettingsOverrides(dto.preferences);
+    const legacyModel = legacy.chat?.defaultModel;
+    const importedModel = legacyModel && policy.allowedModels.includes(legacyModel)
+      ? legacyModel
+      : undefined;
     const patch: SettingsPatch = {
       language: dto.language ?? prefs.language ?? legacy.language,
       theme: dto.theme ?? prefs.theme ?? legacy.theme,
-      defaultModel: dto.defaultModel ?? prefs.chat?.defaultModel ?? legacy.chat?.defaultModel,
+      defaultModel: dto.defaultModel !== undefined
+        ? dto.defaultModel
+        : prefs.chat?.defaultModel ?? importedModel,
       defaultPrompt:
         dto.defaultPrompt !== undefined
           ? dto.defaultPrompt
@@ -178,6 +186,9 @@ export class UserService {
       profile,
       userInfo: resolveUserInfo(principal, profile),
       settings: {
+        defaults: settings.defaults,
+        allowedModels: settings.allowedModels,
+        overrides: settings.overrides,
         language: settings.language,
         theme: settings.theme,
         chat: settings.effective.chat,

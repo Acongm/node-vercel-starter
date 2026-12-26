@@ -1,3 +1,4 @@
+import { CHAT_MODELS } from '../../common/chat-models';
 import { BadRequestException } from '@nestjs/common';
 
 export const USER_SETTINGS_SCHEMA_VERSION = 1;
@@ -38,7 +39,7 @@ export type SettingsOverrides = {
 export type SettingsPatch = {
   language?: string;
   theme?: SettingsTheme;
-  defaultModel?: string;
+  defaultModel?: string | null;
   defaultPrompt?: string | null;
   skills?: AgentSkill[] | null;
 };
@@ -55,6 +56,7 @@ export type UserSettingsEffective = {
 
 export type UserSettingsDocument = {
   schemaVersion: number;
+  allowedModels: string[];
   defaults: UserSettingsEffective;
   overrides: SettingsOverrides;
   effective: UserSettingsEffective;
@@ -106,11 +108,14 @@ export function resolveSettingsDocument(
 ): UserSettingsDocument {
   const defaults = platformSettingsDefaults(policy);
   const next = overrides ?? {};
+  const preferred = next.chat?.defaultModel;
   const effective: UserSettingsEffective = {
     language: next.language || defaults.language,
     theme: next.theme || defaults.theme,
     chat: {
-      defaultModel: next.chat?.defaultModel || defaults.chat.defaultModel,
+      defaultModel: preferred && policy.allowedModels.includes(preferred)
+        ? preferred
+        : defaults.chat.defaultModel,
       defaultPrompt:
         next.chat?.defaultPrompt !== undefined
           ? next.chat.defaultPrompt
@@ -121,6 +126,7 @@ export function resolveSettingsDocument(
 
   return {
     schemaVersion: USER_SETTINGS_SCHEMA_VERSION,
+    allowedModels: policy.allowedModels,
     defaults,
     overrides: next,
     effective,
@@ -134,7 +140,7 @@ export function assertSettingsPatch(
   patch: SettingsPatch,
   policy: SettingsPolicy,
 ): void {
-  if (patch.defaultModel !== undefined) {
+  if (patch.defaultModel !== undefined && patch.defaultModel !== null) {
     if (!policy.allowedModels.includes(patch.defaultModel)) {
       throw new BadRequestException({
         code: 'SETTINGS_MODEL_NOT_ALLOWED',
@@ -227,7 +233,7 @@ function asAgentSkill(value: unknown, index: number): AgentSkill | undefined {
 export function settingsPolicyFromModel(defaultModel: string): SettingsPolicy {
   return {
     defaultModel,
-    allowedModels: [defaultModel],
+    allowedModels: [...new Set([...CHAT_MODELS, defaultModel])],
   };
 }
 

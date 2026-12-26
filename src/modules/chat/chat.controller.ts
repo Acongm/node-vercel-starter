@@ -95,14 +95,14 @@ export class ChatController {
     const stream = openEventStream(response);
 
     const startedAt = request.requestStartedAt ?? Date.now();
+    let model: string | undefined = dto.model;
     const trace = {
       requestId: request.requestId,
       chatId: id,
       runId: dto.runId,
-      model: dto.model,
       hasParent: Boolean(dto.parentMessageId),
     };
-    appLogger.info({ event: 'chat.send.start', ...trace, durationMs: Date.now() - startedAt });
+    appLogger.info({ event: 'chat.send.start', ...trace, model, durationMs: Date.now() - startedAt });
     let failureCode: string | undefined;
     let done = false;
     try {
@@ -113,6 +113,7 @@ export class ChatController {
         request.auth!,
         stream.signal,
       )) {
+        if (event.type === 'meta') model = event.model;
         await stream.send(event);
         if (event.type === 'done') done = true;
       }
@@ -123,7 +124,7 @@ export class ChatController {
         await stream.send(frame);
       }
     } finally {
-      const timing = { ...trace, durationMs: Date.now() - startedAt };
+      const timing = { ...trace, model, durationMs: Date.now() - startedAt };
       if (failureCode) {
         appLogger.error({ event: 'chat.stream.error', ...timing, code: failureCode });
       } else {

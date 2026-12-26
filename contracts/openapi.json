@@ -7820,6 +7820,132 @@
                             "dark"
                           ]
                         },
+                        "preferences": {
+                          "type": "object",
+                          "additionalProperties": {}
+                        },
+                        "overrides": {
+                          "type": "object",
+                          "properties": {
+                            "language": {
+                              "type": "string"
+                            },
+                            "theme": {
+                              "type": "string",
+                              "enum": [
+                                "system",
+                                "light",
+                                "dark"
+                              ]
+                            },
+                            "chat": {
+                              "type": "object",
+                              "properties": {
+                                "defaultModel": {
+                                  "type": "string"
+                                },
+                                "defaultPrompt": {
+                                  "type": "string"
+                                },
+                                "skills": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "id": {
+                                        "type": "string"
+                                      },
+                                      "name": {
+                                        "type": "string"
+                                      },
+                                      "content": {
+                                        "type": "string"
+                                      },
+                                      "enabled": {
+                                        "type": "boolean"
+                                      }
+                                    },
+                                    "required": [
+                                      "id",
+                                      "name",
+                                      "content",
+                                      "enabled"
+                                    ]
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "defaults": {
+                          "type": "object",
+                          "properties": {
+                            "language": {
+                              "type": "string"
+                            },
+                            "theme": {
+                              "type": "string",
+                              "enum": [
+                                "system",
+                                "light",
+                                "dark"
+                              ]
+                            },
+                            "chat": {
+                              "type": "object",
+                              "properties": {
+                                "defaultModel": {
+                                  "type": "string"
+                                },
+                                "defaultPrompt": {
+                                  "type": "string"
+                                },
+                                "skills": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "id": {
+                                        "type": "string"
+                                      },
+                                      "name": {
+                                        "type": "string"
+                                      },
+                                      "content": {
+                                        "type": "string"
+                                      },
+                                      "enabled": {
+                                        "type": "boolean"
+                                      }
+                                    },
+                                    "required": [
+                                      "id",
+                                      "name",
+                                      "content",
+                                      "enabled"
+                                    ]
+                                  }
+                                }
+                              },
+                              "required": [
+                                "defaultModel",
+                                "defaultPrompt",
+                                "skills"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "language",
+                            "theme",
+                            "chat"
+                          ]
+                        },
+                        "allowedModels": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
                         "chat": {
                           "type": "object",
                           "properties": {
@@ -7861,17 +7987,16 @@
                             "defaultPrompt",
                             "skills"
                           ]
-                        },
-                        "preferences": {
-                          "type": "object",
-                          "additionalProperties": {}
                         }
                       },
                       "required": [
                         "language",
                         "theme",
-                        "chat",
-                        "preferences"
+                        "preferences",
+                        "overrides",
+                        "defaults",
+                        "allowedModels",
+                        "chat"
                       ]
                     }
                   },
@@ -8100,6 +8225,132 @@
                             "dark"
                           ]
                         },
+                        "preferences": {
+                          "type": "object",
+                          "additionalProperties": {}
+                        },
+                        "overrides": {
+                          "type": "object",
+                          "properties": {
+                            "language": {
+                              "type": "string"
+                            },
+                            "theme": {
+                              "type": "string",
+                              "enum": [
+                                "system",
+                                "light",
+                                "dark"
+                              ]
+                            },
+                            "chat": {
+                              "type": "object",
+                              "properties": {
+                                "defaultModel": {
+                                  "type": "string"
+                                },
+                                "defaultPrompt": {
+                                  "type": "string"
+                                },
+                                "skills": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "id": {
+                                        "type": "string"
+                                      },
+                                      "name": {
+                                        "type": "string"
+                                      },
+                                      "content": {
+                                        "type": "string"
+                                      },
+                                      "enabled": {
+                                        "type": "boolean"
+                                      }
+                                    },
+                                    "required": [
+                                      "id",
+                                      "name",
+                                      "content",
+                                      "enabled"
+                                    ]
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        },
+                        "defaults": {
+                          "type": "object",
+                          "properties": {
+                            "language": {
+                              "type": "string"
+                            },
+                            "theme": {
+                              "type": "string",
+                              "enum": [
+                                "system",
+                                "light",
+                                "dark"
+                              ]
+                            },
+                            "chat": {
+                              "type": "object",
+                              "properties": {
+                                "defaultModel": {
+                                  "type": "string"
+                                },
+                                "defaultPrompt": {
+                                  "type": "string"
+                                },
+                                "skills": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "id": {
+                                        "type": "string"
+                                      },
+                                      "name": {
+                                        "type": "string"
+                                      },
+                                      "content": {
+                                        "type": "string"
+                                      },
+                                      "enabled": {
+                                        "type": "boolean"
+                                      }
+                                    },
+                                    "required": [
+                                      "id",
+                                      "name",
+                                      "content",
+                                      "enabled"
+                                    ]
+                                  }
+                                }
+                              },
+                              "required": [
+                                "defaultModel",
+                                "defaultPrompt",
+                                "skills"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "language",
+                            "theme",
+                            "chat"
+                          ]
+                        },
+                        "allowedModels": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
                         "chat": {
                           "type": "object",
                           "properties": {
@@ -8141,17 +8392,16 @@
                             "defaultPrompt",
                             "skills"
                           ]
-                        },
-                        "preferences": {
-                          "type": "object",
-                          "additionalProperties": {}
                         }
                       },
                       "required": [
                         "language",
                         "theme",
-                        "chat",
-                        "preferences"
+                        "preferences",
+                        "overrides",
+                        "defaults",
+                        "allowedModels",
+                        "chat"
                       ]
                     }
                   },
@@ -8570,6 +8820,12 @@
                     "schemaVersion": {
                       "type": "number"
                     },
+                    "allowedModels": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
                     "defaults": {
                       "type": "object",
                       "properties": {
@@ -8767,6 +9023,7 @@
                   },
                   "required": [
                     "schemaVersion",
+                    "allowedModels",
                     "defaults",
                     "overrides",
                     "effective",
@@ -8831,6 +9088,12 @@
                       "properties": {
                         "schemaVersion": {
                           "type": "number"
+                        },
+                        "allowedModels": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         },
                         "defaults": {
                           "type": "object",
@@ -9029,6 +9292,7 @@
                       },
                       "required": [
                         "schemaVersion",
+                        "allowedModels",
                         "defaults",
                         "overrides",
                         "effective",
@@ -12287,7 +12551,14 @@
             ]
           },
           "defaultModel": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "string"
+              }
+            ],
             "minLength": 1,
             "maxLength": 80
           },
