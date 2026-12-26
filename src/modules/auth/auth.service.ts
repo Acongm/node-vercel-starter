@@ -10,7 +10,11 @@ import { AccessTokenService } from './access-token.service';
 import { AdminSessionService } from './admin-session.service';
 import { AuthUsersService } from './auth-users.service';
 import { LoginDto } from './dto/login.dto';
-import { resolveUserInfo } from '../user/user-info';
+import type { Request } from 'express';
+import { appLogger } from '../../common/app-logger';
+import { SupabaseRequestClientService } from './supabase-request-client.service';
+import { extractAccessToken } from './bearer-token';
+import { resolveUserInfo, type ProfileRow } from '../user/user-info';
 import { AuthPrincipal } from './roles';
 
 @Injectable()
@@ -19,6 +23,7 @@ export class AuthService {
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     private readonly adminSession: AdminSessionService,
     private readonly users: AuthUsersService,
+    private readonly supabaseClients: SupabaseRequestClientService,
     private readonly accessTokens: AccessTokenService,
   ) {}
 
@@ -132,12 +137,26 @@ export class AuthService {
    * Keycloak-like session check. Email and OAuth both resolve through the
    * same principal (cookie or Bearer). Does not require public-config.
    */
-  sessionResponse(principal: AuthPrincipal, accessToken?: string | null) {
+  async sessionResponse(request: Request, principal: AuthPrincipal) {
+    const accessToken = extractAccessToken(request);
     const publicConfig = this.publicConfig();
     const authenticated = principal.tier === 'user' && Boolean(principal.userId);
+    // __CUSTOM__TAG__ 应用资料优先于 OAuth 原始字段，资料读取异常不改变登录状态。
+    type DisplayProfile = Pick<ProfileRow, 'display_name' | 'avatar_url'>;
+    let profile: DisplayProfile | null = null;
+    if (authenticated && principal.source === 'supabase' && principal.userId) {
+      const { data, error } = await this.supabaseClients.create(request)
+        .from('profiles')
+        .select('display_name, avatar_url')
+        .eq('id', principal.userId)
+        .abortSignal(AbortSignal.timeout(1200))
+        .maybeSingle<DisplayProfile>();
+      if (error) appLogger.warn({ event: 'auth.session.profile.unavailable' });
+      else profile = data;
+    }
     const userInfo =
       principal.userId && principal.source === 'supabase'
-        ? resolveUserInfo(principal, null)
+        ? resolveUserInfo(principal, profile)
         : null;
 
     return {
@@ -148,8 +167,8 @@ export class AuthService {
         ? {
             id: principal.userId,
             email: principal.email ?? null,
-            name: principal.name ?? null,
-            avatarUrl: principal.avatarUrl ?? null,
+            name: profile?.display_name?.trim() || principal.name || null,
+            avatarUrl: profile?.avatar_url?.trim() || principal.avatarUrl || null,
           }
         : null,
       userInfo,

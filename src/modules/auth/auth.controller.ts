@@ -6,7 +6,6 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
-import { extractAccessToken } from './bearer-token';
 import { AuthService } from './auth.service';
 import { LoginDto } from './dto/login.dto';
 import { RequireRoles } from './roles.decorator';
@@ -50,10 +49,7 @@ export class AuthController {
   @Get('session')
   @UseGuards(OptionalAuthGuard)
   session(@Req() request: AuthenticatedRequest) {
-    return this.authService.sessionResponse(
-      request.auth!,
-      extractAccessToken(request),
-    );
+    return this.authService.sessionResponse(request, request.auth!);
   }
 
   /** OIDC-style userinfo. 401 when the shared session cookie / Bearer is missing. */

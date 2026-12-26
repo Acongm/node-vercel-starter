@@ -52,7 +52,7 @@ function asNonEmptyString(value: unknown): string | null {
 
 export function resolveUserInfo(
   principal: AuthPrincipal,
-  profile: ProfileRow | null,
+  profile: Pick<ProfileRow, 'display_name' | 'avatar_url'> | null,
 ): UserInfoView {
   const email = asNonEmptyString(principal.email);
   const profileName = asNonEmptyString(profile?.display_name);
