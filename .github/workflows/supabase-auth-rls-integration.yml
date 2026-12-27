@@ -53,6 +53,15 @@ jobs:
       - name: Exercise Auth JWTs through PostgREST and RLS
         run: node test/integration/supabase-chat-rls.mjs
 
+      - name: Verify private spaces and family access through real Nest controllers
+        env:
+          DATA_MODE: memory
+          FILE_MODE: memory
+          AI_PROVIDER: mock
+        run: |
+          node -r ts-node/register/transpile-only test/integration/notes.mjs
+          node test/integration/edu.mjs
+
       - name: Build Nest application
         run: npm run build
 

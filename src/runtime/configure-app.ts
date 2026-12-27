@@ -1,3 +1,4 @@
+import { json, NextFunction, Request, Response } from 'express';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { AppConfig } from '../config/app-config';
 import { APP_CONFIG } from '../common/tokens';
@@ -36,6 +37,18 @@ export function configureApp(app: INestApplication) {
   });
 
   app.use(requestIdMiddleware);
+  // 私有资源可通过不同站点访问，禁止 CDN 或浏览器复用前一个账号的响应。
+  app.use(['/api/notes', '/api/edu', '/api/admin', '/api/auth'], (_req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    next();
+  });
+  // 512 KiB 的笔记正文另有标题和版本等元数据。其他路由沿用 Nest 默认限制。
+  const noteBody = json({ limit: '768kb' });
+  const defaultBody = json();
+  app.use(function jsonParser(req: Request, res: Response, next: NextFunction) {
+    const parse = /^\/api\/notes(?:\/|$)/.test(req.path) ? noteBody : defaultBody;
+    parse(req, res, next);
+  });
   app.use(httpRequestLogMiddleware);
   app.useGlobalPipes(
     new ValidationPipe({

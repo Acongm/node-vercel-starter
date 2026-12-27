@@ -1,3 +1,4 @@
+import { capabilities } from './capabilities';
 import {
   Controller,
   Get,
@@ -59,10 +60,14 @@ export class AuthController {
     return this.authService.userInfoResponse(request.auth!);
   }
 
-  /**
-   * Example protected probe for dochub write ACL (editor+).
-   * Real dochub routes will reuse RequireRoles + RolesGuard in P3.
-   */
+  @Get('capabilities')
+  @UseGuards(RolesGuard)
+  @RequireRoles('viewer')
+  getCapabilities(@Req() request: AuthenticatedRequest) {
+    return capabilities(request.auth);
+  }
+
+  /** 保留原有平台编辑权限探针。笔记和家庭数据分别检查空间与成员。 */
   @Get('roles/editor-check')
   @UseGuards(RolesGuard)
   @RequireRoles('editor')

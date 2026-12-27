@@ -1,3 +1,4 @@
+import { capabilities } from './capabilities';
 import {
   Inject,
   Injectable,
@@ -161,6 +162,7 @@ export class AuthService {
 
     return {
       authenticated,
+      capabilities: capabilities(principal),
       configured: publicConfig.configured,
       isAnonymous: principal.tier === 'anon' && Boolean(principal.userId),
       user: principal.userId

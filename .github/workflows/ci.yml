@@ -37,6 +37,8 @@ jobs:
         run: |
           npm run api:check
           npm run test:contract
+          node test/integration/capabilities.cjs
+          node test/integration/catalog.cjs
 
       - name: Check isolated Vercel handler login configurations
         run: |

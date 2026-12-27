@@ -21,9 +21,9 @@ const entries = Object.entries(doc.paths).flatMap(([path, methods]) =>
     key: method.toUpperCase() + ' ' + path, operation,
   })));
 const catalog = new Map(entries.map(({ key, operation }) => [key, operation]));
-assert.equal(catalog.size, 75);
+assert.equal(catalog.size, 108);
 assert.equal(new Set(entries.map(({ operation }) => operation.operationId)).size, catalog.size);
-assert.equal(entries.filter(({ operation }) => operation['x-guard'] === 'AdminAccessGuard').length, 27);
+assert.equal(entries.filter(({ operation }) => operation['x-guard'] === 'AdminAccessGuard').length, 28);
 assert.equal(entries.filter(({ operation }) => operation.responses[201]?.content?.['text/event-stream']).length, 3);
 const { schemas } = doc.components;
 assert.deepEqual(schemas.CreateChatMessageDto.required, ['content']);
@@ -44,6 +44,19 @@ try {
   const login = await post('/api/auth/login', { username: process.env.AUTH_ADMIN_USERNAME, password });
   assert.equal(login.status, 201);
   const { accessToken } = await login.json();
+  const permissionUrl = base + '/api/auth/capabilities';
+  assert.equal((await fetch(permissionUrl)).status, 401);
+  const permissions = await fetch(permissionUrl, { headers: { authorization: 'Bearer ' + accessToken } });
+  assert.equal(permissions.status, 200);
+  assert.deepEqual(await permissions.json(), { admin: true, eduEditor: false, eduReviewer: false });
+  for (const [key, operation] of catalog) {
+    if (!key.includes(' /api/notes/') && !key.includes(' /api/edu/')) continue;
+    assert.equal(operation['x-guard'], 'SupabaseAuthGuard', key);
+    const [method, path] = key.split(' ');
+    const denial = await fetch(base + path.replace(/\{\w+\}/g, randomUUID()), { method });
+    assert.equal(denial.status, 401, key);
+    assert.equal(denial.headers.get('cache-control'), 'private, no-store', key);
+  }
   const routes = base + '/api/admin/routes';
   assert.equal((await fetch(routes)).status, 401);
   const response = await fetch(routes, { headers: { authorization: 'Bearer ' + accessToken } });

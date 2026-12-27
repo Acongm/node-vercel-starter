@@ -1,0 +1,13 @@
+const assert = require('node:assert/strict');
+const { capabilities } = require('../../dist/src/modules/auth/capabilities');
+const { SupabaseAuthService } = require('../../dist/src/modules/auth/supabase-auth.service');
+const service = new SupabaseAuthService({auth: {adminEmails: []}});
+const guest = {admin: false, eduEditor: false, eduReviewer: false};
+const permissions = (claims) => capabilities(service.toPrincipal({sub:'account', ...claims}));
+assert.deepEqual(capabilities(), guest);
+assert.deepEqual(permissions({user_metadata:{roles:['admin','edu_editor']}}), guest);
+assert.deepEqual(permissions({is_anonymous: true, app_metadata:{roles:['admin','edu_editor']}}), guest);
+assert.deepEqual(permissions({app_metadata:{roles:['editor']}}), guest);
+assert.deepEqual(permissions({app_metadata:{roles:['admin']}}), {...guest,admin:true});
+assert.deepEqual(permissions({app_metadata:{roles:['edu_editor']}}), {...guest,eduEditor:true});
+assert.deepEqual(permissions({app_metadata:{roles:['edu_reviewer']}}), {...guest,eduReviewer:true});

@@ -51,8 +51,13 @@ export class SupabaseAuthService {
   private toPrincipal(identity: JwtPayload): AuthPrincipal {
     const isAnonymous = Boolean(identity.is_anonymous);
 
+    const roles: unknown = identity.app_metadata?.roles;
+    const hasRole = (name: string) => !isAnonymous && Array.isArray(roles) && roles.includes(name);
     return {
       userId: identity.sub,
+      sessionId: typeof identity.session_id === 'string' ? identity.session_id : undefined,
+      eduEditor: hasRole('edu_editor'),
+      eduReviewer: hasRole('edu_reviewer'),
       // A Supabase anonymous identity is stable enough for auth.uid()/RLS, but
       // it must not inherit viewer/editor/admin authorization from metadata.
       role: isAnonymous ? 'anonymous' : this.extractRole(identity),

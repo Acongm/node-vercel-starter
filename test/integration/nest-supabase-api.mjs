@@ -5,6 +5,8 @@ import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { createClient } from '@supabase/supabase-js';
 
+const testProject = process.env.SUPABASE_TEST_PROJECT || 'node-vercel-starter-local';
+assert.match(testProject, /^[a-z0-9_-]+$/);
 const supabaseUrl = process.env.SUPABASE_URL;
 const publishableKey = process.env.SUPABASE_PUBLISHABLE_KEY;
 const apiUrl = process.env.NEST_API_URL || 'http://127.0.0.1:3100';
@@ -605,7 +607,7 @@ console.log('Verified concurrent message identity, parent and assistant collisio
 if (process.env.L5_STREAM_TEST === '1') {
   // Inject a failure *after* the assistant INSERT, only in the disposable CLI database.
   const localSql = (sql) => execFileSync('docker', [
-    'exec', '-i', 'supabase_db_node-vercel-starter-local',
+    'exec', '-i', 'supabase_db_' + testProject,
     'psql', '-X', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1',
   ], { input: sql });
   for (const persistent of [false, true]) {

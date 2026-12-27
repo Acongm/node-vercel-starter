@@ -10,6 +10,9 @@ export interface AuthPrincipal {
   userId: string | null;
   role: PlatformRole;
   tier: AuthTier;
+  sessionId?: string;
+  eduEditor?: boolean;
+  eduReviewer?: boolean;
   email?: string;
   name?: string;
   /** Display-only OAuth/avatar hint from user_metadata; never used for ACL. */
