@@ -21,7 +21,8 @@ const entries = Object.entries(doc.paths).flatMap(([path, methods]) =>
     key: method.toUpperCase() + ' ' + path, operation,
   })));
 const catalog = new Map(entries.map(({ key, operation }) => [key, operation]));
-assert.equal(catalog.size, 108);
+assert.equal(catalog.size, 109);
+assert.equal(catalog.get('GET /api/edu/family/default-pack')?.['x-guard'], 'SupabaseAuthGuard');
 assert.equal(new Set(entries.map(({ operation }) => operation.operationId)).size, catalog.size);
 assert.equal(entries.filter(({ operation }) => operation['x-guard'] === 'AdminAccessGuard').length, 28);
 assert.equal(entries.filter(({ operation }) => operation.responses[201]?.content?.['text/event-stream']).length, 3);
