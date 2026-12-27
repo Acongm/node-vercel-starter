@@ -40,7 +40,8 @@ import {
   runEdit,
   textbook,
 } from './education';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { privatePackFor, PrivatePack } from './private-pack';
 
 type Scope = { familyId: string; owner: boolean; childId: string | null };
 type Member = { user_id: string; display_name: string; owner: boolean };
@@ -139,6 +140,17 @@ export class EduService {
     const s = await this.access(req);
     if (!s || (parent && s.childId)) throw new ForbiddenException();
     return s;
+  }
+  async defaultPack(req: Request): Promise<{ scope: string; pack: PrivatePack | null }> {
+    const actor = this.actor(req);
+    const scope = await this.access(req);
+    const owners = [actor];
+    if (scope && !scope.owner) {
+      const owner = read<{ user_id: string }>(await this.db.from('edu_members')
+        .select('user_id').eq('family_id', scope.familyId).eq('owner', true).maybeSingle());
+      if (owner) owners.push(owner.user_id);
+    }
+    return { scope: createHash('sha256').update('edu:v1:' + actor).digest('hex'), pack: await privatePackFor(this.db, owners) };
   }
   async membership(req: Request, input: z.output<typeof membership>) {
     this.actor(req);

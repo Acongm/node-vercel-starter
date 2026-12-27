@@ -10251,6 +10251,99 @@
         }
       }
     },
+    "/api/edu/family/default-pack": {
+      "get": {
+        "operationId": "FamilyController_defaultPack",
+        "tags": [
+          "edu-family"
+        ],
+        "summary": "教育 · 家庭学习 · defaultPack",
+        "x-group-label": "教育 · 家庭学习",
+        "x-guard": "SupabaseAuthGuard",
+        "x-roles": [],
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "scope": {
+                      "type": "string"
+                    },
+                    "pack": {
+                      "anyOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "edition": {
+                              "type": "string"
+                            },
+                            "size": {
+                              "type": "number"
+                            },
+                            "parts": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "size": {
+                                    "type": "number"
+                                  },
+                                  "url": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "size",
+                                  "url"
+                                ]
+                              }
+                            }
+                          },
+                          "required": [
+                            "edition",
+                            "size",
+                            "parts"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "scope",
+                    "pack"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "请求失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/edu/family/mark": {
       "post": {
         "operationId": "FamilyController_mark",
