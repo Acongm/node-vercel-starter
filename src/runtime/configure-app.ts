@@ -1,3 +1,4 @@
+import { redirectConsole } from '../common/redirect-console';
 import { json, NextFunction, Request, Response } from 'express';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { AppConfig } from '../config/app-config';
@@ -37,6 +38,7 @@ export function configureApp(app: INestApplication) {
   });
 
   app.use(requestIdMiddleware);
+  app.use(redirectConsole);
   // 私有资源可通过不同站点访问，禁止 CDN 或浏览器复用前一个账号的响应。
   app.use(['/api/notes', '/api/edu', '/api/admin', '/api/auth'], (_req: Request, res: Response, next: NextFunction) => {
     res.setHeader('Cache-Control', 'private, no-store');
