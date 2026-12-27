@@ -38,14 +38,19 @@ export function configureApp(app: INestApplication) {
 
   app.use(requestIdMiddleware);
   // 私有资源可通过不同站点访问，禁止 CDN 或浏览器复用前一个账号的响应。
-  app.use(['/api/notes', '/api/edu', '/api/admin', '/api/auth'], (_req: Request, res: Response, next: NextFunction) => {
+  app.use(['/api/notes', '/api/edu', '/api/life', '/api/admin', '/api/auth'], (_req: Request, res: Response, next: NextFunction) => {
     res.setHeader('Cache-Control', 'private, no-store');
     next();
   });
-  // 512 KiB 的笔记正文另有标题和版本等元数据。其他路由沿用 Nest 默认限制。
+  // 512 KiB 的笔记正文另有标题和版本等元数据。笔记和作业以外沿用 Nest 默认限制。
   const noteBody = json({ limit: '768kb' });
+  // 作业包含压缩后的 JPEG 预览，不接受 PDF 原件。
+  const homeworkBody = json({ limit: '530kb' });
   const defaultBody = json();
   app.use(function jsonParser(req: Request, res: Response, next: NextFunction) {
+    if (/^\/api\/edu\/family\/homework(?:\/mac\/draft)?\/?$/.test(req.path)) {
+      return homeworkBody(req, res, next);
+    }
     const parse = /^\/api\/notes(?:\/|$)/.test(req.path) ? noteBody : defaultBody;
     parse(req, res, next);
   });

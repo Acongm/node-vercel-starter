@@ -15,6 +15,7 @@ const { RoutesService } = require('../../src/modules/admin-insights/routes.servi
 const { version } = require('../../package.json');
 
 const securitySchemes = {
+  homeworkDevice: { type: 'http', scheme: 'bearer', description: '仅限已配对的家庭 Mac，凭证绑定单个孩子。' },
   bearer: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' },
   session: { type: 'apiKey', in: 'cookie', name: 'acongm_access_token',
     description: '也接受 Supabase 会话 Cookie。' },
@@ -24,6 +25,7 @@ const securitySchemes = {
 };
 const session = [{ bearer: [] }, { session: [] }];
 const security = {
+  HomeworkDeviceGuard: [{ homeworkDevice: [] }],
   public: [],
   AdminAccessGuard: session,
   SupabaseAuthGuard: session,

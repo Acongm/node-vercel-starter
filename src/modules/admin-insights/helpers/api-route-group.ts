@@ -4,6 +4,7 @@ export type ApiRouteGroup = {
 };
 
 const ROUTE_GROUPS: Array<{ prefix: string; group: string; groupLabel: string }> = [
+  { prefix: '/api/life', group: 'life', groupLabel: '家庭 · 清单与设备' },
   { prefix: '/api/edu/catalog', group: 'edu-catalog', groupLabel: '教育 · 题库和组卷' },
   { prefix: '/api/edu/family', group: 'edu-family', groupLabel: '教育 · 家庭学习' },
   { prefix: '/api/notes', group: 'notes', groupLabel: '笔记' },

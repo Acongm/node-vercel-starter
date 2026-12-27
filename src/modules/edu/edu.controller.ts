@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
 import type { z } from 'zod';
 import { SupabaseAuthGuard, SupabaseAuthenticatedRequest as Request } from '../auth/supabase-auth.guard';
 import {
@@ -14,6 +14,8 @@ import {
   paper,
 } from './education';
 import { EduService } from './edu.service';
+import { HomeworkService } from './homework.service';
+import type { HomeworkChange, HomeworkDeviceChange } from './homework';
 
 type EduPaper=z.output<typeof paper>;
 type EduAssignment=z.output<typeof assignment>;
@@ -54,7 +56,19 @@ export class CatalogController {
 @Controller('api/edu/family')
 @UseGuards(SupabaseAuthGuard)
 export class FamilyController {
-  constructor(private readonly edu: EduService) {}
+  constructor(private readonly edu: EduService, private readonly homeworkService: HomeworkService) {}
+  @Get('homework/:id')
+  homework(@Req() req: Request, @Param('id') id: string, @Query('before') before?: string) {
+    return this.homeworkService.list(req, id, before);
+  }
+  @Post('homework')
+  changeHomework(@Req() req: Request, @Body() data: HomeworkChange) {
+    return this.homeworkService.change(req, data);
+  }
+  @Post('homework/device')
+  homeworkDevice(@Req() req: Request, @Body() data: HomeworkDeviceChange) {
+    return this.homeworkService.device(req, data);
+  }
   @Get()
   family(@Req() req: Request) {
     return this.edu.family(req);

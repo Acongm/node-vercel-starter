@@ -1,4 +1,5 @@
 import { EduModule } from './modules/edu/edu.module';
+import { LifeModule } from './modules/life/life.module';
 import { NotesModule } from './modules/notes/notes.module';
 import { Module } from '@nestjs/common';
 import { AppConfigModule } from './config/app-config.module';
@@ -37,6 +38,7 @@ import { PlatformConfigModule } from './modules/platform-config/platform-config.
     AdminDataModule,
     AdminInsightsModule,
     EduModule,
+    LifeModule,
     NotesModule,
   ],
 })

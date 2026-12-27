@@ -61,6 +61,8 @@ jobs:
         run: |
           node -r ts-node/register/transpile-only test/integration/notes.mjs
           node test/integration/edu.mjs
+          node test/integration/homework.mjs
+          node test/integration/life.mjs
 
       - name: Build Nest application
         run: npm run build

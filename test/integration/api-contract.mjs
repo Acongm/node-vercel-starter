@@ -21,7 +21,8 @@ const entries = Object.entries(doc.paths).flatMap(([path, methods]) =>
     key: method.toUpperCase() + ' ' + path, operation,
   })));
 const catalog = new Map(entries.map(({ key, operation }) => [key, operation]));
-assert.equal(catalog.size, 108);
+assert.equal(catalog.size, 118);
+assert.equal(entries.filter(({ operation }) => operation['x-guard'] === 'HomeworkDeviceGuard').length, 5);
 assert.equal(new Set(entries.map(({ operation }) => operation.operationId)).size, catalog.size);
 assert.equal(entries.filter(({ operation }) => operation['x-guard'] === 'AdminAccessGuard').length, 28);
 assert.equal(entries.filter(({ operation }) => operation.responses[201]?.content?.['text/event-stream']).length, 3);
@@ -50,8 +51,10 @@ try {
   assert.equal(permissions.status, 200);
   assert.deepEqual(await permissions.json(), { admin: true, eduEditor: false, eduReviewer: false });
   for (const [key, operation] of catalog) {
-    if (!key.includes(' /api/notes/') && !key.includes(' /api/edu/')) continue;
-    assert.equal(operation['x-guard'], 'SupabaseAuthGuard', key);
+    if (!/ \/api\/(notes|edu|life)(\/|$)/.test(key)) continue;
+    const mac = key.includes('/homework/mac/') || key === 'POST /api/life/mac';
+    assert.equal(operation['x-guard'], mac ? 'HomeworkDeviceGuard' : 'SupabaseAuthGuard', key);
+    if (mac) assert.deepEqual(operation.security, [{ homeworkDevice: [] }], key);
     const [method, path] = key.split(' ');
     const denial = await fetch(base + path.replace(/\{\w+\}/g, randomUUID()), { method });
     assert.equal(denial.status, 401, key);
