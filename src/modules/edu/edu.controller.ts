@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Header, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
 import type { z } from 'zod';
 import { SupabaseAuthGuard, SupabaseAuthenticatedRequest as Request } from '../auth/supabase-auth.guard';
 import {
@@ -81,6 +81,11 @@ export class FamilyController {
   @Get()
   family(@Req() req: Request) {
     return this.edu.family(req);
+  }
+  @Get('default-pack')
+  @Header('Cache-Control', 'private, no-store')
+  defaultPack(@Req() req: Request) {
+    return this.edu.defaultPack(req);
   }
   @Post('membership')
   membership(@Req() req: Request, @Body() data: EduMembership) {
