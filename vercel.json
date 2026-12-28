@@ -1,6 +1,8 @@
 {
   "version": 2,
-  "regions": ["hkg1"],
+  "regions": [
+    "hkg1"
+  ],
   "builds": [
     {
       "src": "api/index.ts",
@@ -28,31 +30,15 @@
       "dest": "/legacy/$1"
     },
     {
-      "src": "/fe$",
-      "dest": "/fe/index.html"
+      "src": "/fe(?:/.*)?$",
+      "dest": "api/index.ts"
     },
     {
-      "src": "/fe/(.*\\.(js|css|png|ico|svg|json|woff2?|map))",
-      "dest": "/fe/$1"
+      "src": "/$",
+      "dest": "api/index.ts"
     },
     {
-      "src": "/fe/(.*)",
-      "dest": "/fe/index.html"
-    },
-    {
-      "src": "/",
-      "status": 308,
-      "headers": {
-        "Location": "/fe"
-      }
-    },
-    {
-      "src": "/favicon.ico",
-      "dest": "/fe/favicon.ico"
-    },
-    {
-      "src": "/icon.png",
-      "dest": "/fe/icon.png"
+      "handle": "filesystem"
     }
   ]
 }

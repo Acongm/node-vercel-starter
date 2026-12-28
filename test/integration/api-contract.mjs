@@ -39,6 +39,18 @@ const server = createServer(await createVercelHandler());
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 try {
   const base = 'http://127.0.0.1:' + server.address().port;
+  for (const [old, target] of [
+    ['/', '/'], ['/fe', '/'], ['/fe/users', '/users'],
+    ['/fe/data?table=comments&access_token=private', '/data?table=comments'],
+    ['/fe/data/comments', '/data?table=comments'], ['/fe//evil.example', '/'],
+  ]) {
+    const result = await fetch(base + old, { redirect: 'manual' });
+    assert.equal(result.status, 307);
+    assert.equal(result.headers.get('location'), 'https://admin.acongm.com' + target);
+    assert.equal(result.headers.get('referrer-policy'), 'no-referrer');
+  }
+  assert.equal((await fetch(base + '/feedback', {redirect: 'manual'})).status, 404);
+  assert.equal((await fetch(base + '/fe/users', {method:'POST', redirect:'manual'})).status, 404);
   const post = (path, body, headers = {}) => fetch(base + path, {
     method: 'POST', headers: { 'content-type': 'application/json', ...headers },
     body: JSON.stringify(body),
