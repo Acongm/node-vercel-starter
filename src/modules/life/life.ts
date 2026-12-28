@@ -16,12 +16,13 @@ export const lifeChange = z.discriminatedUnion('action', [
     repeat: z.enum(['once', 'daily', 'weekly']),
     assigned: z.boolean(),
   }),
-  z.strictObject({ ...version, action: z.literal('check'), done: z.boolean() }),
+  z.strictObject({ ...version, action: z.literal('check'), mode: z.enum(['parent', 'child']), done: z.boolean() }),
   z.strictObject({ ...version, action: z.literal('archive') }),
-  z.strictObject({ childId, action: z.literal('command'), operation, id: z.uuid() }),
+  z.strictObject({ childId, action: z.literal('command'), operation, id: z.uuid(), deviceVersion: z.uuid() }),
 ]);
 
-export const reportInput = z.strictObject({
+const result = z.strictObject({ id: z.uuid(), ok: z.boolean().nullable() });
+const report = z.strictObject({
   childId,
   date,
   allowActions: z.boolean(),
@@ -29,8 +30,9 @@ export const reportInput = z.strictObject({
   switches: z.int().min(0).max(1000000).nullable(),
   homepod: z.enum(['connected', 'disconnected', 'unknown']),
   display: z.enum(['on', 'off', 'unknown']),
-  result: z.strictObject({ id: z.uuid(), ok: z.boolean().nullable() }).optional(),
+  result: result.optional(),
 });
+export const reportInput = z.union([report, z.strictObject({ childId, result })]);
 
 export type LifeChange = z.output<typeof lifeChange>;
 export type MacReport = z.output<typeof reportInput>;
@@ -43,7 +45,8 @@ export type LifeOverview = {
   mode: 'parent' | 'child';
   childId: string;
   items: LifeItem[];
-  reports?: (Omit<MacReport, 'result' | 'childId'> & { receivedAt: string })[];
+  deviceVersion?: string | null;
+  reports?: (Omit<z.output<typeof report>, 'result' | 'childId'> & { receivedAt: string })[];
   commands?: {
     id: string;
     action: Action;

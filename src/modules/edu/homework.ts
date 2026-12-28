@@ -61,6 +61,7 @@ const draft = z
 
 export const changeHomework = z.discriminatedUnion('action', [
   z.strictObject({ ...dateKey, action: z.literal('draft'), draft }),
+  z.strictObject({ ...dateKey, action: z.literal('restore'), version: z.int().positive().max(2147483646) }),
   z.strictObject({ ...dateKey, action: z.enum(['publish', 'discard']) }),
   z.strictObject({
     ...dateKey,
@@ -70,15 +71,22 @@ export const changeHomework = z.discriminatedUnion('action', [
   }),
   z.strictObject({
     ...dateKey,
-    action: z.enum(['request', 'cancel', 'approve', 'reject', 'printed', 'retry']),
+    action: z.enum(['request', 'reject', 'printed', 'retry']),
     id,
   }),
+  z.strictObject({ ...dateKey, action: z.literal('approve'), id, deviceVersion: z.uuid() }),
+  z.discriminatedUnion('mode', [
+    z.strictObject({ ...dateKey, action: z.literal('cancel'), id, mode: z.literal('child') }),
+    z.strictObject({ ...dateKey, action: z.literal('cancel'), id, mode: z.literal('parent'), deviceVersion: z.uuid() }),
+  ]),
 ]);
 export const deviceChange = z.discriminatedUnion('action', [
-  z.strictObject({ action: z.literal('pair'), childId, name: text(60) }),
-  z.strictObject({ action: z.literal('revoke'), childId }),
+  z.strictObject({ action: z.literal('pair'), childId, name: text(60), deviceVersion: z.uuid().nullable() }),
+  z.strictObject({ action: z.literal('revoke'), childId, deviceVersion: z.uuid() }),
 ]);
 export const macDraft = z.strictObject({ date: day, revision: revision.optional(), draft });
+export const validatePrint = z.strictObject({ id: z.uuid() });
+export type PrintValidation = z.output<typeof validatePrint>;
 export const printResult = z.strictObject({ id: z.uuid(), status: z.enum(['printed', 'unknown']) });
 export type HomeworkChange = z.output<typeof changeHomework>;
 export type HomeworkDeviceChange = z.output<typeof deviceChange>;
@@ -95,7 +103,7 @@ type PublishedTask = Input & {
   recheck: boolean;
   print: PrintStatus;
 };
-type PrivateTask = PublishedTask & { jobId?: string; deviceId?: string; claimedAt?: string };
+type PrivateTask = PublishedTask & { jobId?: string; deviceId?: string; claimedAt?: string; validatedAt?: string };
 type ChildTask = Omit<PublishedTask, 'file' | 'submitted' | 'recheck'> & { file?: { name: string } };
 export type HomeworkBoard = {
   date: string;
@@ -110,8 +118,14 @@ export type HomeworkPage = {
   childId: string;
   mode: 'child' | 'parent';
   boards: HomeworkBoard[];
-  device?: { name: string; pairedAt: string; lastSeenAt: string | null } | null;
+  device?: { version: string; name: string; pairedAt: string; lastSeenAt: string | null } | null;
   nextBefore: string | null;
+};
+export type HomeworkHistory = {
+  childId: string;
+  date: string;
+  versions: { revision: number; publishedAt: string | null; draft: HomeworkDraft }[];
+  nextBefore: number | null;
 };
 export type StoredBoard = {
   date: string;
@@ -211,6 +225,7 @@ function mergeTask(input: Input, old?: PrivateTask): PrivateTask {
     merged.jobId = old.jobId;
     merged.deviceId = old.deviceId;
     merged.claimedAt = old.claimedAt;
+    merged.validatedAt = old.validatedAt;
   }
   return merged;
 }
@@ -272,18 +287,21 @@ function updatePrint(
     delete item.jobId;
     delete item.deviceId;
     delete item.claimedAt;
+    delete item.validatedAt;
   }
 }
 
 export function editBoard(
   board: StoredBoard,
-  change: HomeworkChange,
+  change: Exclude<HomeworkChange, { action: 'restore' }>,
   learning: boolean,
   deviceId: string | null,
 ): StoredBoard {
   if (learning && !['check', 'request', 'cancel'].includes(change.action))
     throw new ForbiddenException();
   if (!learning && ['check', 'request'].includes(change.action)) throw new ForbiddenException();
+  if (change.action === 'cancel' && (change.mode === 'child') !== learning) throw new ForbiddenException();
+  if ('deviceVersion' in change && change.deviceVersion !== deviceId) throw conflict();
   if (learning && !board.tasks.length) throw new NotFoundException();
   if (change.revision !== board.revision) throw conflict();
   if (change.action === 'draft') return { ...board, draft: change.draft };
@@ -301,10 +319,11 @@ export function editBoard(
   if (change.action === 'check') {
     item.done = change.done;
     item.needsReview = false;
-    if (!item.done && item.submitted) item.recheck = true;
+    if (!item.done && item.submitted && item.requiresSubmit) item.recheck = true;
     if (item.done && item.print === 'waiting') item.print = 'none';
   } else if (change.action === 'receipt') {
-    if (!item.requiresSubmit || (change.done && (!item.done || item.needsReview))) throw conflict();
+    if (change.done && (!item.requiresSubmit || !item.done || item.needsReview)) throw conflict();
+    if (!change.done && !item.requiresSubmit && !item.recheck) throw conflict();
     item.submitted = change.done;
     item.recheck = false;
   } else updatePrint(item, change.action, learning, deviceId);

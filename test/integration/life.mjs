@@ -40,6 +40,7 @@ try {
     id: t.id,
     revision,
     action: 'check',
+    mode: 'child',
     done,
   });
   const archive = (t, revision = 1) => ({ childId, id: t.id, revision, action: 'archive' });
@@ -60,30 +61,34 @@ try {
   assert(!('reports' in listed) && !('commands' in listed));
   await kid('', check(extra), 403);
   await kid('', archive(item), 403);
-  await parent('', { ...check(item), childId: sibling.id }, 403);
+  const parentCheck = (...args) => ({ ...check(...args), mode: 'parent' });
+  await parent('', { ...parentCheck(item), childId: sibling.id }, 403);
+  await parent('', check(item), 403);
+  await kid('', parentCheck(item), 403);
+  await parent('', { ...check(item), mode: undefined }, 400);
   const checked = await kid('', check(item));
   assert.equal(checked.items.length, 2);
   assert(checked.items.some((t) => t.done && t.revision === 2 && t.id === item.id));
   const next = checked.items.find((t) => !t.done);
   assert.equal(next.date, day(1));
   assert.notEqual(next.id, item.id);
-  await parent('', check(item), 409);
+  await parent('', parentCheck(item), 409);
   const undone = await kid('', check(item, 2, false));
   assert.equal(undone.items.length, 1);
   assert(!undone.items[0].done);
   assert.equal(undone.items[0].revision, 3);
-  const resumed = await parent('', check(item, 3));
+  const resumed = await parent('', parentCheck(item, 3));
   const recurrence = resumed.items.find((t) => t.id === next.id);
   assert.equal(recurrence.revision, 3);
   await kid('', check(recurrence, 3));
-  await parent('', check(item, 4, false), 409);
+  await parent('', parentCheck(item, 4, false), 409);
   assert((await parent(path)).items.find((t) => t.id === item.id).done);
   await parent('', weekly);
-  const week = await parent('', check(weekly));
+  const week = await parent('', parentCheck(weekly));
   assert(week.items.find((i) => i.date === day(7) && i.text === weekly.text && !i.done));
   await parent('', archive(extra));
   assert(!(await parent(path)).items.some((t) => t.id === extra.id));
-  await parent('', check(extra), 403);
+  await parent('', parentCheck(extra), 403);
   const report = {
     childId,
     date: day(),
@@ -93,7 +98,9 @@ try {
     display: 'unknown',
     allowActions: false,
   };
+  let deviceVersion = randomUUID();
   const command = (operation = 'homepod-connect') => ({
+    deviceVersion,
     childId,
     action: 'command',
     operation,
@@ -118,8 +125,12 @@ try {
       })
     ).error,
   );
-  const pair = { childId, action: 'pair', name: '测试 Mac' };
-  const mac = call((await family('/homework/device', pair)).token);
+  const pair = { childId, action: 'pair', name: '测试 Mac', deviceVersion: null };
+  const pairing = await family('/homework/device', pair);
+  const mac = call(pairing.token);
+  deviceVersion = pairing.deviceVersion;
+  cmd.deviceVersion = deviceVersion;
+  assert.equal((await parent(path)).deviceVersion,deviceVersion);
   await mac(path, null, 401);
   await mac('/mac', { ...report, childId: sibling.id }, 403);
   await mac('/mac', { ...report, activeMinutes: 1441 }, 400);
@@ -171,13 +182,28 @@ try {
   const child = await kid(path);
   assert(!('reports' in child) && !('commands' in child));
   assert(!child.items.some((t) => !t.assigned));
-  const newMac = call((await family('/homework/device', pair)).token);
+  const oldCommand = command();
+  const replaced = await family('/homework/device', { ...pair, deviceVersion });
+  const newMac = call(replaced.token);
+  deviceVersion = replaced.deviceVersion;
   await mac('/mac', online, 401);
   const rotated = await parent(path);
   assert.deepEqual(rotated.commands, []);
   assert.deepEqual(rotated.reports, []);
   await newMac('/mac', online);
-  await family('/homework/device', { childId, action: 'revoke' });
+  await parent('',oldCommand,409);
+  await parent('',{...command(),deviceVersion:undefined},400);
+  const last = command();
+  await parent('',last);
+  assert.equal((await newMac('/mac',online)).command.id,last.id);
+  assert.deepEqual(await newMac('/mac',{childId,result:{id:last.id,ok:true}}),{command:null});
+  const confirmed = await parent(path);
+  assert.equal(confirmed.commands[0].status,'succeeded');
+  assert.equal(confirmed.reports[0].allowActions,false);
+  assert.equal(confirmed.reports[0].activeMinutes,15);
+  assert(!('deviceVersion' in await kid(path)));
+  await parent('',command(),409);
+  await family('/homework/device', { childId, action: 'revoke', deviceVersion });
   await newMac('/mac', online, 401);
   await parent('', command(), 409);
   console.log(

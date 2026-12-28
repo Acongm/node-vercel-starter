@@ -21,8 +21,8 @@ const entries = Object.entries(doc.paths).flatMap(([path, methods]) =>
     key: method.toUpperCase() + ' ' + path, operation,
   })));
 const catalog = new Map(entries.map(({ key, operation }) => [key, operation]));
-assert.equal(catalog.size, 118);
-assert.equal(entries.filter(({ operation }) => operation['x-guard'] === 'HomeworkDeviceGuard').length, 5);
+assert.equal(catalog.size, 120);
+assert.equal(entries.filter(({ operation }) => operation['x-guard'] === 'HomeworkDeviceGuard').length, 6);
 assert.equal(new Set(entries.map(({ operation }) => operation.operationId)).size, catalog.size);
 assert.equal(entries.filter(({ operation }) => operation['x-guard'] === 'AdminAccessGuard').length, 28);
 assert.equal(entries.filter(({ operation }) => operation.responses[201]?.content?.['text/event-stream']).length, 3);

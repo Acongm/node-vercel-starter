@@ -57,6 +57,15 @@ export class CatalogController {
 @UseGuards(SupabaseAuthGuard)
 export class FamilyController {
   constructor(private readonly edu: EduService, private readonly homeworkService: HomeworkService) {}
+  @Get('homework/:id/history/:date')
+  homeworkHistory(
+    @Req() req: Request,
+    @Param('id') id: string,
+    @Param('date') date: string,
+    @Query('before') before?: string,
+  ) {
+    return this.homeworkService.history(req, id, date, before);
+  }
   @Get('homework/:id')
   homework(@Req() req: Request, @Param('id') id: string, @Query('before') before?: string) {
     return this.homeworkService.list(req, id, before);

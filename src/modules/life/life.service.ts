@@ -49,6 +49,8 @@ export class LifeService {
     const command = change && parse(lifeChange, change);
     const allowChild = !command || command.action === 'check';
     const scope = await this.homework.authorize(req, parse(z.uuid(), id), allowChild);
+    if (command?.action === 'check' && (command.mode === 'child') !== scope.learning)
+      throw new ForbiddenException();
     return this.call<LifeOverview>('life_home', {
       p_user: scope.userId,
       p_sid: scope.sessionId,

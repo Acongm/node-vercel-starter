@@ -23,6 +23,9 @@ import {
   HomeworkDeviceChange,
   HomeworkDraft,
   HomeworkPage,
+  HomeworkHistory,
+  PrintValidation,
+  validatePrint,
   MacDraft,
   PrintResult,
   StoredBoard,
@@ -46,7 +49,7 @@ type FamilyAccess = {
   learning: boolean;
 };
 type Scope = { familyId: string; childId: string | null };
-type Snapshot = { device: HomeworkPage['device']; deviceId: string | null; boards: StoredBoard[] };
+type Snapshot = { device: HomeworkPage['device']; deviceId: string | null; boards: StoredBoard[]; nextBefore: string | null };
 type PrintJob = { id: string; sha256: string; name: string };
 type Principal = FamilyAccess | HomeworkDevice;
 type Params = Record<string, unknown>;
@@ -126,11 +129,12 @@ export class HomeworkService {
     return { ...scope, hash };
   }
 
-  async device(req: Request, input: HomeworkDeviceChange): Promise<{ token: string | null }> {
+  async device(req: Request, input: HomeworkDeviceChange) {
     const body = parse(deviceChange, input);
     const p = await this.authorize(req, body.childId);
     const token = body.action === 'pair' ? 'hw_' + randomBytes(32).toString('hex') : null;
-    await this.rpc<boolean>('pair', {
+    const { deviceVersion } = await this.rpc<{ deviceVersion: string | null }>('pair', {
+      p_expected: body.deviceVersion,
       p_child: p.childId,
       p_family: p.familyId,
       p_user: p.userId,
@@ -138,7 +142,7 @@ export class HomeworkService {
       p_name: body.action === 'pair' ? body.name : null,
       p_hash: token ? createHash('sha256').update(token).digest('hex') : null,
     });
-    return { token };
+    return { token, deviceVersion };
   }
   private get(p: Principal, date: string | null, before: string | null = null) {
     return this.rpc<Snapshot>('get', { ...accessParams(p), p_date: date, p_before: before });
@@ -149,26 +153,34 @@ export class HomeworkService {
     const page: HomeworkPage = {
       childId,
       mode: p.learning ? 'child' : 'parent',
-      boards: [],
-      nextBefore: null,
+      boards: data.boards.map((board) => projectBoard(normalizeBoard(board, data.deviceId), p.learning)),
+      nextBefore: data.nextBefore,
     };
     if (!p.learning) page.device = data.device;
-    let bytes = 0;
-    for (const record of data.boards) {
-      const board = projectBoard(normalizeBoard(record, data.deviceId), p.learning);
-      bytes += Buffer.byteLength(JSON.stringify(board));
-      if (page.boards.length >= 31 || bytes > 3 * 1024 * 1024) {
-        page.nextBefore = page.boards.at(-1)?.date ?? null;
-        break;
-      }
-      page.boards.push(board);
-    }
     return page;
   }
 
-  private async save(p: Principal, board: StoredBoard, deviceId: string | null) {
+  private versions(p: FamilyAccess, date: string, before: number | null, exact: number | null) {
+    return this.rpc<HomeworkHistory>('history', {
+      p_child: p.childId,
+      p_family: p.familyId,
+      p_user: p.userId,
+      p_sid: p.sessionId,
+      p_date: date,
+      p_before: before,
+      p_exact: exact,
+    });
+  }
+
+  async history(req: Request, childId: string, date: string, before?: string) {
+    const p = await this.authorize(req, childId);
+    const cursor = z.string().regex(/^[1-9][0-9]{0,9}$/).transform(Number).pipe(z.int().max(2147483647));
+    return this.versions(p, parse(day, date), before === undefined ? null : parse(cursor, before), null);
+  }
+
+  private async save(p: Principal, board: StoredBoard, deviceId: string | null, publish = false) {
     const { date, revision, ...content } = board;
-    const value = await this.rpc<number>('save', {
+    const value = await this.rpc<number>(publish ? 'publish' : 'save', {
       ...accessParams(p),
       p_date: date,
       p_revision: revision,
@@ -182,8 +194,16 @@ export class HomeworkService {
     const p = await this.authorize(req, body.childId, true);
     const data = await this.get(p, body.date);
     const board = normalizeBoard(data.boards[0] ?? emptyBoard(body.date), data.deviceId);
+    if (body.action === 'restore') {
+      if (p.learning) throw new ForbiddenException();
+      if (board.revision !== body.revision || board.draft) throw conflict();
+      const history = await this.versions(p, board.date, null, body.version);
+      const version = history.versions[0];
+      if (!version) throw new NotFoundException();
+      return projectBoard(await this.save(p, { ...board, draft: version.draft }, data.deviceId), false);
+    }
     const next = editBoard(board, body, p.learning, data.deviceId);
-    return projectBoard(await this.save(p, next, data.deviceId), p.learning);
+    return projectBoard(await this.save(p, next, data.deviceId, body.action === 'publish'), p.learning);
   }
   async published(device: HomeworkDevice, date: string) {
     const data = await this.get(device, parse(day, date));
@@ -202,6 +222,10 @@ export class HomeworkService {
   }
   claim(device: HomeworkDevice) {
     return this.rpc<{ job: PrintJob | null }>('claim', { p_hash: device.hash });
+  }
+  validate(device: HomeworkDevice, input: PrintValidation) {
+    const { id } = parse(validatePrint, input);
+    return this.rpc<{ ok: true }>('validate', { p_hash: device.hash, p_job: id });
   }
   result(device: HomeworkDevice, input: PrintResult) {
     const { id, status } = parse(printResult, input);

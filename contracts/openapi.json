@@ -10394,6 +10394,34 @@
                     "properties": {
                       "action": {
                         "type": "string",
+                        "const": "restore"
+                      },
+                      "version": {
+                        "type": "number"
+                      },
+                      "childId": {
+                        "type": "string"
+                      },
+                      "date": {
+                        "type": "string"
+                      },
+                      "revision": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "version",
+                      "childId",
+                      "date",
+                      "revision"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
                         "enum": [
                           "publish",
                           "discard"
@@ -10460,8 +10488,6 @@
                         "enum": [
                           "reject",
                           "request",
-                          "cancel",
-                          "approve",
                           "printed",
                           "retry"
                         ]
@@ -10482,6 +10508,108 @@
                     "required": [
                       "action",
                       "id",
+                      "childId",
+                      "date",
+                      "revision"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "const": "approve"
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "deviceVersion": {
+                        "type": "string"
+                      },
+                      "childId": {
+                        "type": "string"
+                      },
+                      "date": {
+                        "type": "string"
+                      },
+                      "revision": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "id",
+                      "deviceVersion",
+                      "childId",
+                      "date",
+                      "revision"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "const": "cancel"
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "mode": {
+                        "type": "string",
+                        "const": "child"
+                      },
+                      "childId": {
+                        "type": "string"
+                      },
+                      "date": {
+                        "type": "string"
+                      },
+                      "revision": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "id",
+                      "mode",
+                      "childId",
+                      "date",
+                      "revision"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "type": "string",
+                        "const": "cancel"
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "mode": {
+                        "type": "string",
+                        "const": "parent"
+                      },
+                      "deviceVersion": {
+                        "type": "string"
+                      },
+                      "childId": {
+                        "type": "string"
+                      },
+                      "date": {
+                        "type": "string"
+                      },
+                      "revision": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "action",
+                      "id",
+                      "mode",
+                      "deviceVersion",
                       "childId",
                       "date",
                       "revision"
@@ -11156,6 +11284,9 @@
                         {
                           "type": "object",
                           "properties": {
+                            "version": {
+                              "type": "string"
+                            },
                             "name": {
                               "type": "string"
                             },
@@ -11174,6 +11305,7 @@
                             }
                           },
                           "required": [
+                            "version",
                             "name",
                             "pairedAt",
                             "lastSeenAt"
@@ -11196,6 +11328,212 @@
                     "childId",
                     "mode",
                     "boards",
+                    "nextBefore"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "请求失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/edu/family/homework/{id}/history/{date}": {
+      "get": {
+        "operationId": "FamilyController_homeworkHistory",
+        "tags": [
+          "edu-family"
+        ],
+        "summary": "教育 · 家庭学习 · homeworkHistory",
+        "x-group-label": "教育 · 家庭学习",
+        "x-guard": "SupabaseAuthGuard",
+        "x-roles": [],
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "date",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "childId": {
+                      "type": "string"
+                    },
+                    "date": {
+                      "type": "string"
+                    },
+                    "versions": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "revision": {
+                            "type": "number"
+                          },
+                          "publishedAt": {
+                            "anyOf": [
+                              {
+                                "type": "null"
+                              },
+                              {
+                                "type": "string"
+                              }
+                            ]
+                          },
+                          "draft": {
+                            "type": "object",
+                            "properties": {
+                              "title": {
+                                "type": "string"
+                              },
+                              "tasks": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "id": {
+                                      "type": "string"
+                                    },
+                                    "subject": {
+                                      "type": "string"
+                                    },
+                                    "title": {
+                                      "type": "string"
+                                    },
+                                    "detail": {
+                                      "type": "string"
+                                    },
+                                    "optional": {
+                                      "type": "boolean"
+                                    },
+                                    "requiresSubmit": {
+                                      "type": "boolean"
+                                    },
+                                    "file": {
+                                      "type": "object",
+                                      "properties": {
+                                        "name": {
+                                          "type": "string"
+                                        },
+                                        "sha256": {
+                                          "type": "string"
+                                        },
+                                        "preview": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "name",
+                                        "sha256",
+                                        "preview"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "id",
+                                    "subject",
+                                    "title",
+                                    "detail",
+                                    "optional",
+                                    "requiresSubmit"
+                                  ]
+                                }
+                              },
+                              "reminders": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "id": {
+                                      "type": "string"
+                                    },
+                                    "text": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "id",
+                                    "text"
+                                  ]
+                                }
+                              },
+                              "source": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "title",
+                              "tasks",
+                              "reminders",
+                              "source"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "revision",
+                          "publishedAt",
+                          "draft"
+                        ]
+                      }
+                    },
+                    "nextBefore": {
+                      "anyOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "number"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "childId",
+                    "date",
+                    "versions",
                     "nextBefore"
                   ]
                 }
@@ -11252,12 +11590,23 @@
                       },
                       "name": {
                         "type": "string"
+                      },
+                      "deviceVersion": {
+                        "anyOf": [
+                          {
+                            "type": "null"
+                          },
+                          {
+                            "type": "string"
+                          }
+                        ]
                       }
                     },
                     "required": [
                       "action",
                       "childId",
-                      "name"
+                      "name",
+                      "deviceVersion"
                     ]
                   },
                   {
@@ -11269,11 +11618,15 @@
                       },
                       "childId": {
                         "type": "string"
+                      },
+                      "deviceVersion": {
+                        "type": "string"
                       }
                     },
                     "required": [
                       "action",
-                      "childId"
+                      "childId",
+                      "deviceVersion"
                     ]
                   }
                 ]
@@ -11298,10 +11651,21 @@
                           "type": "string"
                         }
                       ]
+                    },
+                    "deviceVersion": {
+                      "anyOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
                     }
                   },
                   "required": [
-                    "token"
+                    "token",
+                    "deviceVersion"
                   ]
                 }
               }
@@ -11743,6 +12107,73 @@
                 "required": [
                   "id",
                   "status"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "请求失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/edu/family/homework/mac/validate": {
+      "post": {
+        "operationId": "HomeworkMacController_validate",
+        "tags": [
+          "edu-family"
+        ],
+        "summary": "教育 · 家庭学习 · validate",
+        "x-group-label": "教育 · 家庭学习",
+        "x-guard": "HomeworkDeviceGuard",
+        "x-roles": [],
+        "security": [
+          {
+            "homeworkDevice": []
+          }
+        ],
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
                 ]
               }
             }
@@ -13165,6 +13596,13 @@
                         "type": "string",
                         "const": "check"
                       },
+                      "mode": {
+                        "type": "string",
+                        "enum": [
+                          "child",
+                          "parent"
+                        ]
+                      },
                       "done": {
                         "type": "boolean"
                       },
@@ -13180,6 +13618,7 @@
                     },
                     "required": [
                       "action",
+                      "mode",
                       "done",
                       "childId",
                       "id",
@@ -13229,13 +13668,17 @@
                       },
                       "id": {
                         "type": "string"
+                      },
+                      "deviceVersion": {
+                        "type": "string"
                       }
                     },
                     "required": [
                       "childId",
                       "action",
                       "operation",
-                      "id"
+                      "id",
+                      "deviceVersion"
                     ]
                   }
                 ]
@@ -13314,6 +13757,16 @@
                           "done"
                         ]
                       }
+                    },
+                    "deviceVersion": {
+                      "anyOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
                     },
                     "reports": {
                       "type": "array",
@@ -13538,6 +13991,16 @@
                         ]
                       }
                     },
+                    "deviceVersion": {
+                      "anyOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    },
                     "reports": {
                       "type": "array",
                       "items": {
@@ -13682,89 +14145,132 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "properties": {
-                  "childId": {
-                    "type": "string"
-                  },
-                  "date": {
-                    "type": "string"
-                  },
-                  "allowActions": {
-                    "type": "boolean"
-                  },
-                  "activeMinutes": {
-                    "anyOf": [
-                      {
-                        "type": "null"
-                      },
-                      {
-                        "type": "number"
-                      }
-                    ]
-                  },
-                  "switches": {
-                    "anyOf": [
-                      {
-                        "type": "null"
-                      },
-                      {
-                        "type": "number"
-                      }
-                    ]
-                  },
-                  "homepod": {
-                    "type": "string",
-                    "enum": [
-                      "unknown",
-                      "connected",
-                      "disconnected"
-                    ]
-                  },
-                  "display": {
-                    "type": "string",
-                    "enum": [
-                      "on",
-                      "off",
-                      "unknown"
-                    ]
-                  },
-                  "result": {
+                "anyOf": [
+                  {
                     "type": "object",
                     "properties": {
-                      "id": {
+                      "childId": {
                         "type": "string"
                       },
-                      "ok": {
+                      "date": {
+                        "type": "string"
+                      },
+                      "allowActions": {
+                        "type": "boolean"
+                      },
+                      "activeMinutes": {
                         "anyOf": [
                           {
                             "type": "null"
                           },
                           {
-                            "type": "boolean",
-                            "const": false
+                            "type": "number"
+                          }
+                        ]
+                      },
+                      "switches": {
+                        "anyOf": [
+                          {
+                            "type": "null"
                           },
                           {
-                            "type": "boolean",
-                            "const": true
+                            "type": "number"
                           }
+                        ]
+                      },
+                      "homepod": {
+                        "type": "string",
+                        "enum": [
+                          "unknown",
+                          "connected",
+                          "disconnected"
+                        ]
+                      },
+                      "display": {
+                        "type": "string",
+                        "enum": [
+                          "on",
+                          "off",
+                          "unknown"
+                        ]
+                      },
+                      "result": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "ok": {
+                            "anyOf": [
+                              {
+                                "type": "null"
+                              },
+                              {
+                                "type": "boolean",
+                                "const": false
+                              },
+                              {
+                                "type": "boolean",
+                                "const": true
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "ok"
                         ]
                       }
                     },
                     "required": [
-                      "id",
-                      "ok"
+                      "childId",
+                      "date",
+                      "allowActions",
+                      "activeMinutes",
+                      "switches",
+                      "homepod",
+                      "display"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "childId": {
+                        "type": "string"
+                      },
+                      "result": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "ok": {
+                            "anyOf": [
+                              {
+                                "type": "null"
+                              },
+                              {
+                                "type": "boolean",
+                                "const": false
+                              },
+                              {
+                                "type": "boolean",
+                                "const": true
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "ok"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "childId",
+                      "result"
                     ]
                   }
-                },
-                "required": [
-                  "childId",
-                  "date",
-                  "allowActions",
-                  "activeMinutes",
-                  "switches",
-                  "homepod",
-                  "display"
                 ]
               }
             }
