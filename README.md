@@ -24,36 +24,14 @@ npm run start
 
 Open `http://localhost:3000`.
 
-## API Debug Console
+## 独立管理后台
 
-Open `http://localhost:3000/fe` for the Umi + Ant Design admin console (build with `npm run build:admin` first).
+[Admin](https://admin.acongm.com/) 从 [Acongm/admin](https://github.com/Acongm/admin) 独立构建和发布。旧地址的 GET 和 HEAD 跳转到管理站，保留已知页面和数据表筛选。其他业务请求仍由 Nest 处理。
 
-## Admin Console (Umi + Ant Design)
-
-`https://api.acongm.com/fe` serves the admin dashboard. API routes (`/api/*`, `/v1/*`) always take priority; `/` redirects to `/fe`.
-
-- **Auth**: redirects unauthenticated users to `auth.acongm.com`; admin access requires platform role `admin`
-- **Admin whitelist** (built-in): `o.arvin.peng@gmail.com`, `acongm@126.com` — extend with `AUTH_ADMIN_EMAILS`
-- **数据表**: browse Supabase tables via `GET /api/admin/tables/:tableKey`
-- **接口调试**: Ant Design Tabs reorganizing the legacy debug console flows
-- **Legacy console**: still available at `/legacy/index.html`
-
-```bash
-npm run build:admin   # builds admin/ → public/fe/
-npm run build:all     # NestJS + admin
-npm run vercel-build  # used by Vercel static-build
-```
-
-Local dev:
-
-```bash
-npm run build:admin
-npm run start:dev
-```
-
-## API Debug Console (legacy)
-
-The original HTML debug console is preserved at `/legacy/index.html`.
+- 平台管理员使用配置中的平台授权。教研编辑和审核授权分别取自服务端维护的 Supabase `app_metadata.roles` 中的 `edu_editor` 与 `edu_reviewer`。
+- `GET /api/auth/capabilities` 只返回入口可用性，每个受保护接口均独立验证权限。
+- `/api/edu/catalog` 维护公共题库，`/api/edu/family` 按家庭成员和当前孩子模式处理作答。私有题卷需配置服务端 `SUPABASE_SERVICE_ROLE_KEY`。
+- `/api/notes` 通过当前用户的 Supabase 客户端访问文档。空间成员权限控制正文及附件，后台仅可查询聚合统计。
 
 ## Environment Modes
 
